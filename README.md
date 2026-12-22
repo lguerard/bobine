@@ -1,23 +1,28 @@
 # Bobine
 
-Range dans [Immich](https://immich.app) les visages restés sans nom, et
-apprend de tes réponses jusqu'à le faire seule.
+Range dans [Immich](https://immich.app) les visages restés sans nom, corrige
+ceux qui sont chez la mauvaise personne, et apprend de tes réponses jusqu'à le
+faire seule.
 
 Dans Immich, nommer quelqu'un n'étiquette qu'un **groupe** de visages. Les
 autres groupes de la même personne restent sans nom, et Immich ne les compare
 jamais entre eux. Bobine le fait : « Est-ce Léa ? » **Oui** fusionne le groupe
 dans Immich.
 
+- **Mal rangés.** Elle cherche aussi, chez chaque personne nommée, les visages
+  qui ressemblent plus à quelqu'un d'autre (« Léa ou Tom ? ») ou à personne
+  (« Est-ce bien Léa ? »). Ta réponse les déplace dans Immich, ou les confirme
+  pour de bon. En attendant, ces visages douteux ne servent plus d'exemples.
 - **Elle apprend.** Après 20 « Oui », elle range seule les groupes plus
   ressemblants que ceux déjà confirmés ; la limite avance avec les réponses.
   Un « Non » la retient pour la personne concernée, des confusions chez
   plusieurs personnes l'arrêtent pour tout le monde. Un interrupteur coupe
-  le rangement automatique.
+  le rangement automatique. Les visages mal rangés ont leur propre compteur.
 - **Jamais seule** quand deux personnes nommées sont trop proches (frères,
   sœurs), quand les deux visages sont sur une même photo, et une fois sur 15
   par contrôle.
-- **Tout s'annule** depuis la page : « Erreur » recrée le groupe avec ses
-  visages et compte comme un « Non ».
+- **Tout s'annule** depuis la page : « Erreur » remet les visages où ils
+  étaient et compte comme un « Non ».
 - Elle regarde les nouvelles photos toutes les heures.
 
 Nomme aussi les proches qui se ressemblent (cousins, parents) : un sosie resté

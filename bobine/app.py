@@ -1,10 +1,12 @@
-"""Bobine : ranger dans Immich les visages restés sans nom.
+"""Bobine : ranger dans Immich les visages sans nom, et corriger les mal rangés.
 
 Dans Immich, nommer quelqu'un n'étiquette qu'un groupe de visages : les autres
 groupes de la même personne restent sans nom, et il ne les compare jamais.
 Cette page pose la question (« est-ce Léa ? »), fusionne sur « oui », et
 apprend des réponses (learn.py) jusqu'à fusionner seule les cas aussi nets que
-ceux déjà vérifiés. Tout se défait : les visages déplacés sont notés avant.
+ceux déjà vérifiés. De la même façon, elle retrouve chez les personnes nommées
+les visages de quelqu'un d'autre (strays.py) et les déplace. Tout se défait :
+les visages déplacés sont notés avant.
 """
 
 import base64
@@ -20,14 +22,15 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 import psycopg
 
-from bobine import immich, learn
+from bobine import immich, learn, strays
 from bobine.immich import ImmichError
 from bobine.learn import Answer, Match
+from bobine.strays import Stray, spread
 
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
 PORT = int(os.environ.get("BOBINE_PORT") or 8103)
@@ -35,7 +38,7 @@ VERSION = os.environ.get("BOBINE_VERSION") or "dev"
 SESSION_DAYS = 180
 REFRESH = 3600             # nouvelles photos, noms donnés dans Immich
 PER_GROUP = 12             # visages comparés par groupe sans nom
-PER_PERSON = 300           # et par personne, étalés dans le temps
+PER_PERSON = 300           # et par personne, étalés dans le temps, sans les suspects
 LATER = 30 * 86400         # « je ne sais pas » : redemandé dans un mois
 KEEP_ANSWERS = 5000
 KEEP_UNDO = 1000
@@ -55,13 +58,6 @@ class UserError(Exception):
     """Message montré tel quel dans la page."""
 
 
-def spread(items: List, n: int) -> List:
-    """Pure : ``n`` éléments étalés sur toute la liste."""
-    if len(items) <= n:
-        return items
-    return [items[i * (len(items) - 1) // (n - 1)] for i in range(n)] if n > 1 else items[:1]
-
-
 def write_private(path: Path, data: bytes) -> None:
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -77,7 +73,8 @@ class Account:
         self.user = user
         self.path = CONFIG_DIR / f"{user}.json"
         self.lock = threading.RLock()
-        self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {}}
+        self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
+                            "sure": None}      # visage confirmé -> nom, en minuscules
         if self.path.exists():
             self.saved.update(json.loads(self.path.read_text()))
         self.vectors: Dict[str, np.ndarray] = {}
@@ -85,6 +82,8 @@ class Account:
         self.groups: Dict[str, List[immich.Face]] = {}
         self.matches: List[Match] = []
         self.unmatched: List[str] = []         # sans suggestion, les plus gros d'abord
+        self.strays: List[Stray] = []          # rangés chez quelqu'un, sans doute à tort
+        self.fine: Dict[str, List[immich.Face]] = {}   # visages non suspects de chaque personne
         self.close_noes: Dict[int, float] = {}
         self.ready = False
         self.dirty = True
@@ -96,17 +95,19 @@ class Account:
         answers = self.saved["answers"] = self.saved["answers"][-KEEP_ANSWERS:]
         for a in answers[:-KEEP_UNDO]:
             a["faces"] = []
+        self.saved["later"] = {k: t for k, t in self.saved["later"].items() if t > time.time()}
         write_private(self.path, json.dumps(self.saved, ensure_ascii=False).encode())
 
     # --- ce qui a été appris ---------------------------------------------------------
 
-    def lessons(self) -> List[Answer]:
-        """Réponses qui comptent : les « oui » et « non » à une suggestion, et
+    def lessons(self, moved: bool = False) -> List[Answer]:
+        """Réponses qui comptent, pour les groupes sans nom ou (``moved``) pour
+        les visages mal rangés : les « oui » et « non » à une suggestion, et
         les fusions automatiques défaites. Une fusion automatique que personne
         n'a contestée n'est pas une preuve."""
         out = []
         for a in self.saved["answers"]:
-            if a["distance"] is None:
+            if a["distance"] is None or bool(a.get("from")) != moved:
                 continue
             if a["undone"] and not a["auto"]:
                 continue                       # réponse reprise : comme jamais donnée
@@ -120,7 +121,10 @@ class Account:
     def rejected(self) -> Dict[str, set]:
         out: Dict[str, set] = {}
         for a in self.saved["answers"]:
-            if a["undone"] == a["ok"] and a["name"] and (a["auto"] or not a["undone"]):
+            if a.get("from"):
+                if a["done"] == "out" and not a["undone"]:       # sorti de chez cette personne
+                    out.setdefault(a["person"], set()).add(a["from_name"].casefold())
+            elif a["undone"] == a["ok"] and a["name"] and (a["auto"] or not a["undone"]):
                 out.setdefault(a["group"], set()).add(a["name"].casefold())
         return out
 
@@ -133,18 +137,93 @@ class Account:
             for face in immich.faces(db, self.user):
                 if face.group in people:
                     groups.setdefault(face.group, []).append(face)
-            sample = {g: spread(f, PER_PERSON if people[g].name else PER_GROUP) for g, f in groups.items()
+            sample = {g: f if people[g].name else spread(f, PER_GROUP) for g, f in groups.items()
                       if people[g].name or not people[g].hidden}
             wanted = {f.id for fs in sample.values() for f in fs}
             vectors = {i: v for i, v in self.vectors.items() if i in wanted}
             vectors.update(immich.embeddings(db, sorted(wanted - set(vectors))))
         named = [g for g in sample if people[g].name and any(f.id in vectors for f in sample[g])]
         nameless = [g for g in sample if not people[g].name and any(f.id in vectors for f in sample[g])]
-        table = self.compare(sample, vectors, named, nameless)
         with self.lock:
-            self.people, self.groups, self.vectors = people, groups, vectors
+            if self.saved["sure"] is None:     # réponses d'avant la 0.2
+                self.saved["sure"] = {}
+                for a in self.saved["answers"]:
+                    if a["done"] == "merge" and not a["auto"] and not a["undone"]:
+                        self.confirm(a["faces"], a["name"], vectors)
+            sure = dict(self.saved["sure"])
+        found, fine = self.search(people, groups, vectors, named, sure)
+        table = self.compare({**sample, **{p: spread(fine[p], PER_PERSON) for p in named}}, vectors, named, nameless)
+        with self.lock:
+            self.people, self.groups, self.vectors, self.fine = people, groups, vectors, fine
+            # Répondu pendant la comparaison : ne pas le redemander.
+            fresh = {f for f, name in self.saved["sure"].items() if sure.get(f) != name} | {
+                f for a in self.saved["answers"] if a["done"] == "out" and not a["undone"] for f in a["faces"]}
+            self.strays = [s for s in found if not fresh & set(s.faces)]
             self.conclude(table, named, nameless)
             self.ready, self.error, self.checked = True, "", time.time()
+
+    @staticmethod
+    def search(people, groups, vectors, named: List[str], sure: Dict[str, str]):
+        """(visages mal rangés, visages non suspects de chaque personne)."""
+        names = sorted({people[p].name.casefold() for p in named})
+        parts: List[List[immich.Face]] = []
+        owner: List[int] = []
+        trusted: List[bool] = []
+        biggest: Dict[int, str] = {}
+        for k, name in enumerate(names):
+            same = sorted((p for p in named if people[p].name.casefold() == name), key=lambda p: -len(groups[p]))
+            biggest[k] = same[0]
+            faces = [f for p in same for f in groups[p] if f.id in vectors]
+            known = [f for f in faces if sure.get(f.id) == name]
+            rest = [f for f in faces if sure.get(f.id) != name]
+            cut = [[rest[i] for i in part] for part in strays.pieces(np.stack([vectors[f.id] for f in rest]))] \
+                if rest else []
+            if known:
+                parts.append(known)
+                owner.append(k)
+                trusted.append(True)
+            for i, part in enumerate(cut):
+                parts.append(part)
+                owner.append(k)
+                trusted.append(i == 0 and len(part) > len(known))
+        if not parts:
+            return [], {}
+        photos: Dict[tuple, set] = {}          # (personne, photo) -> morceaux
+        for i, part in enumerate(parts):
+            for f in part:
+                photos.setdefault((owner[i], f.asset), set()).add(i)
+        double = np.array([2 * sum(len(photos[owner[i], f.asset]) > 1 for f in part) > len(part)
+                           for i, part in enumerate(parts)])
+        table, good = strays.attach([np.stack([vectors[f.id] for f in part]) for part in parts],
+                                    np.array(owner), np.array(trusted), double, len(names))
+        fine: Dict[str, List[immich.Face]] = {p: [] for p in named}
+        there = set()                          # (personne, photo) où elle est à sa place
+        for i in np.flatnonzero(good):
+            for f in parts[i]:
+                fine[f.group].append(f)
+                there.add((owner[i], f.asset))
+        order = {f.id: n for p in named for n, f in enumerate(groups[p])}
+        for p in named:                        # du plus ancien au plus récent ; jamais vide
+            fine[p] = sorted(fine[p], key=lambda f: order[f.id]) or [f for f in groups[p] if f.id in vectors]
+        found = []
+        for i in np.flatnonzero(~good):
+            own, best = float(table[i, owner[i]]), None
+            ranks = [int(k) for k in np.argsort(table[i]) if k != owner[i]]
+            for n, k in enumerate(ranks):
+                shared = sum((k, f.asset) in there for f in parts[i])
+                if table[i, k] > min(strays.FAR, own - strays.GAIN):
+                    break
+                if 2 * shared > len(parts[i]):  # déjà sur ces photos, à sa place
+                    continue
+                best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0)
+                break
+            for p in {f.group for f in parts[i]}:   # deux personnes du même nom : une question chacune
+                ids = tuple(sorted(f.id for f in parts[i] if f.group == p))
+                target = biggest[best[0]] if best else ""
+                found.append(Stray(ids, p, target, people[target].name if best else "", own,
+                                   float(table[i, best[0]]) if best else 2.0, best[1] if best else 2.0,
+                                   bool(best and best[2])))
+        return found, fine
 
     @staticmethod
     def compare(sample, vectors, named: List[str], nameless: List[str]) -> np.ndarray:
@@ -166,7 +245,7 @@ class Account:
         gone = {a["group"] for a in self.saved["answers"] if a["done"] in ("merge", "rename") and not a["undone"]}
         skip, rejected = gone | set(self.saved["ignored"]), self.rejected()
         names = [self.people[p].name.casefold() for p in named]
-        photos = {p: {f.asset for f in self.groups[p]} for p in named}
+        photos = {p: {f.asset for f in self.fine[p]} for p in named}
         column = {n: [k for k, x in enumerate(names) if x == n] for n in set(names)}
         row = {g: i for i, g in enumerate(nameless)}
         self.close_noes = {a["id"]: float(table[row[a["group"]], column[a["name"].casefold()]].min())
@@ -200,14 +279,28 @@ class Account:
     # --- actions ---------------------------------------------------------------------------
 
     def note(self, group: str, person: str, name: str, distance: Optional[float], ok: bool, auto=False,
-             done="", faces=()) -> Dict:
+             done="", faces=(), **more) -> Dict:
         entry = {"id": self.saved["next"], "at": time.time(), "group": group, "person": person, "name": name,
                  "distance": distance, "ok": ok, "auto": auto, "done": done, "faces": list(faces), "also": None,
-                 "sample": [f.id for f in spread(self.groups.get(group, []), 3)], "undone": False}
+                 "sample": [f.id for f in spread(self.groups.get(group, []), 3)], "undone": False, **more}
         self.saved["next"] += 1
         self.saved["answers"].append(entry)
         self.save()
         return entry
+
+    def confirm(self, faces: List[str], name: str, vectors=None) -> None:
+        """Ces visages sont bien ceux de ``name`` : ils servent d'exemples et ne
+        seront plus mis en doute. Un groupe d'Immich peut être mélangé : seul
+        son morceau principal est confirmé (``vectors``)."""
+        if vectors is not None:
+            faces = [f for f in faces if f in vectors]
+            faces = [faces[i] for i in strays.pieces(np.stack([vectors[f] for f in faces]))[0]] if faces else []
+        if self.saved["sure"] is not None:     # sinon : fait à la première comparaison
+            self.saved["sure"].update(dict.fromkeys(faces, name.casefold()))
+
+    def doubt(self, faces: List[str]) -> None:
+        for f in faces:
+            (self.saved["sure"] or {}).pop(f, None)
 
     def forget(self, group: str) -> None:
         self.matches = [m for m in self.matches if m.group != group]
@@ -217,6 +310,7 @@ class Account:
         with immich.connect() as db:
             now = immich.people(db, self.user)
             faces = immich.group_faces(db, self.user, group)
+            vectors = {} if auto else immich.embeddings(db, faces)
         if group not in now or now[group].name or person not in now or now[person].name != name:
             self.forget(group)
             self.wake()
@@ -225,11 +319,41 @@ class Account:
         write_private(self.path.with_suffix(".pending"), json.dumps(
             {"group": group, "person": person, "name": name, "faces": faces}).encode())
         immich.merge(self.saved["key"], person, group)
+        self.confirm(faces, name, vectors)
         entry = self.note(group, person, name, distance, True, auto, "merge", faces)
         self.path.with_suffix(".pending").unlink(missing_ok=True)
         self.forget(group)
         log(f"{group} -> {person} ({len(faces)} visages, distance "
             f"{'-' if distance is None else format(distance, '.2f')}{', automatique' if auto else ''})")
+        return entry
+
+    def move(self, s: Stray, person: str, name: str, done="move", distance: Optional[float] = None,
+             auto=False) -> Dict:
+        """Déplacer des visages mal rangés ; ``person`` vide : nouveau groupe
+        (avec ``name`` : nouvelle personne)."""
+        with immich.connect() as db:
+            now = immich.people(db, self.user)
+            faces = immich.still_in(db, list(s.faces), s.owner)
+        if s.owner not in now or len(faces) != len(s.faces) or (person and (
+                person not in now or now[person].name != name)):
+            self.strays = [x for x in self.strays if x is not s]
+            self.wake()
+            raise UserError("Ces visages ont changé dans Immich entre-temps. Voici la suite.")
+        if not person:
+            person = immich.new_group(self.saved["key"])
+            if name:
+                immich.rename(self.saved["key"], person, name)
+        entry = {"group": s.faces[0], "person": person, "name": name, "distance": distance, "ok": True, "auto": auto,
+                 "done": done, "faces": faces, "from": s.owner, "from_name": now[s.owner].name,
+                 "sample": spread(faces, 3)}
+        write_private(self.path.with_suffix(".pending"), json.dumps(entry).encode())
+        immich.move(self.saved["key"], faces, person)
+        if name and not auto:
+            self.confirm(faces, name)
+        entry = self.note(**entry)
+        self.path.with_suffix(".pending").unlink(missing_ok=True)
+        self.strays = [x for x in self.strays if x is not s]
+        log(f"{len(faces)} visage(s) de {s.owner} -> {person}{', automatique' if auto else ''}")
         return entry
 
     def wake(self) -> None:
@@ -238,6 +362,13 @@ class Account:
 
     def answer(self, group: str, person: str, kind: str, raw_name="") -> Dict:
         with self.lock:
+            stray = next((s for s in self.strays if s.faces[0] == group), None)
+            if stray:
+                if person != stray.person:
+                    raise UserError("La suggestion vient de changer : regarde de nouveau.")
+                entry, said = self.answer_stray(stray, kind, raw_name)
+                self.wake()
+                return {"said": said, "undo": entry and entry["id"]}
             match = next((m for m in self.matches if m.group == group), None)
             if not match and group not in self.unmatched:
                 raise UserError("Cette question n'est plus d'actualité. Voici la suivante.")
@@ -269,15 +400,57 @@ class Account:
             self.wake()
             return {"said": said, "undo": entry["id"]}
 
-    def other(self, group: str, match: Optional[Match], raw_name) -> tuple:
+    def answer_stray(self, s: Stray, kind: str, raw_name) -> tuple:
+        """Visages rangés chez ``s.owner``. yes : ils sont à la personne proposée ;
+        stay : ils sont bien à leur place ; no : pas à leur place, sans plus."""
+        owner = self.people[s.owner].name
+        if kind == "later":
+            self.saved["later"].update(dict.fromkeys(s.faces, time.time() + LATER))
+            self.save()
+            return None, "Je redemanderai plus tard."
+        if kind == "other":
+            name, same = self.called(raw_name)
+            if name.casefold() == owner.casefold():
+                kind = "stay"
+            elif s.person and name.casefold() == s.name.casefold():
+                kind = "yes"
+        if kind == "yes" and s.person:
+            return self.move(s, s.person, s.name, distance=s.distance), f"Déplacé chez {s.name}."
+        if kind == "stay":
+            entry = self.note(s.faces[0], s.person, s.name, s.distance if s.person else None, False, done="keep",
+                              faces=s.faces, **{"from": s.owner, "from_name": owner, "sample": spread(s.faces, 3)})
+            self.confirm(list(s.faces), owner)
+            self.save()
+            self.strays = [x for x in self.strays if x is not s]
+            return entry, f"Noté : c'est bien {owner}."
+        if kind == "other":
+            entry = self.move(s, same.id if same else "", same.name if same else name)
+            said = f"Déplacé chez {same.name}." if same else f"{name} : nouvelle personne."
+        elif kind in ("no", "unknown"):
+            entry, said = self.move(s, "", "", "out"), f"Retiré de {owner}."
+            if kind == "unknown":
+                self.saved["ignored"].append(entry["person"])
+        else:
+            raise UserError("Réponse inconnue.")
+        if s.person:                           # la suggestion était fausse : ça compte
+            entry["also"] = self.note(s.faces[0], s.person, s.name, s.distance, False,
+                                      **{"from": s.owner, "from_name": owner, "sample": entry["sample"]})["id"]
+        self.save()
+        return entry, said
+
+    def called(self, raw_name) -> tuple:
+        """(prénom écrit, personne qui le porte déjà ou None)."""
         name = " ".join(str(raw_name or "").split())
         if not 1 <= len(name) <= 80 or not name.isprintable():
             raise UserError("Écris un prénom.")
         same = [p for p in self.people.values() if p.name.casefold() == name.casefold() and p.id in self.groups]
+        return name, max(same, key=lambda p: len(self.groups[p.id])) if same else None
+
+    def other(self, group: str, match: Optional[Match], raw_name) -> tuple:
+        name, target = self.called(raw_name)
         if match and name.casefold() == match.name.casefold():
             return self.merge(group, match.person, match.name, match.distance), f"Rangé avec {match.name}."
-        if same:
-            target = max(same, key=lambda p: len(self.groups[p.id]))
+        if target:
             # Distance non notée : ce n'était pas une suggestion à confirmer.
             entry, said = self.merge(group, target.id, target.name, None), f"Rangé avec {target.name}."
         else:
@@ -294,13 +467,18 @@ class Account:
             entry = next((a for a in self.saved["answers"] if a["id"] == number and not a["undone"]), None)
             if not entry or (entry["done"] == "merge" and not entry["faces"]):
                 raise UserError("Trop ancien pour être annulé ici.")
-            if entry["done"] == "merge":
+            if entry["done"] in ("move", "out"):
+                self.move_back(entry)
+            elif entry["done"] == "keep":
+                self.doubt(entry["faces"])
+            elif entry["done"] == "merge":
                 with immich.connect() as db:
                     faces = immich.still_in(db, entry["faces"], entry["person"])
                 if not faces:
                     raise UserError("Ces visages ont déjà été déplacés dans Immich.")
                 old = entry["group"]
                 new = immich.split(self.saved["key"], faces)
+                self.doubt(faces)
                 for a in self.saved["answers"]:   # les « non » déjà donnés suivent le groupe
                     if a["group"] == old:
                         a["group"] = new
@@ -317,9 +495,41 @@ class Account:
             log(f"réponse {number} annulée")
             return {"said": "Compris, je serai plus prudent." if entry["auto"] else "Annulé.", "undo": None}
 
+    def move_back(self, entry: Dict) -> None:
+        """Rendre des visages à la personne chez qui ils étaient."""
+        key, new = self.saved["key"], entry["person"]
+        with immich.connect() as db:
+            faces = immich.still_in(db, entry["faces"], new)
+            now = immich.people(db, self.user)
+            left = set(immich.group_faces(db, self.user, new)) - set(faces)
+        if not faces:
+            raise UserError("Ces visages ont déjà été déplacés dans Immich.")
+        if entry["from"] not in now:
+            raise UserError(f"{entry['from_name']} n'existe plus dans Immich.")
+        immich.move(key, faces, entry["from"])
+        if not left and new in now and now[new].name:
+            immich.rename(key, new, "")        # personne créée ici, vide : Immich l'effacera
+        self.saved["ignored"] = [g for g in self.saved["ignored"] if g != new]
+        self.doubt(faces)
+        if entry["auto"]:                      # erreur : ces visages étaient à leur place
+            self.confirm(faces, entry["from_name"])
+
     def run_automatic(self) -> int:
-        """Fusionner ce qui est plus net que ce qui a été vérifié."""
+        """Déplacer et fusionner ce qui est plus net que ce qui a été vérifié."""
         count = 0
+        while True:
+            with self.lock:
+                lessons = self.lessons(moved=True)
+                top, _ = learn.limit(lessons, 1 - strays.AUTO_GAIN)
+                stray = next((s for s in sorted(self.strays, key=lambda s: s.distance)
+                              if self.saved["auto"] and strays.automatic(s, lessons, top)), None)
+                if not stray:
+                    break
+                try:
+                    self.move(stray, stray.person, stray.name, distance=stray.distance, auto=True)
+                    count += 1
+                except UserError:
+                    pass                       # changé dans Immich : écarté par move()
         while True:
             with self.lock:                    # une à la fois : une réponse peut tout changer
                 lessons = self.lessons()
@@ -338,12 +548,31 @@ class Account:
 
     def near(self, match: Match) -> List[str]:
         """Photos de la personne les plus proches du groupe : de quoi comparer."""
-        mine = [self.vectors[f.id] for f in self.groups[match.group] if f.id in self.vectors]
-        faces = [f for f in self.groups[match.person] if f.id in self.vectors]
+        return self.closest([f.id for f in self.groups[match.group]], match.person)
+
+    def closest(self, ids: Sequence[str], person: str) -> List[str]:
+        mine = [self.vectors[f] for f in ids if f in self.vectors]
+        faces = [f for f in self.fine.get(person, []) if f.id in self.vectors]
         if not mine or not faces:
             return []
         sims = np.stack([self.vectors[f.id] for f in faces]) @ np.mean(mine, axis=0)
         return [faces[i].id for i in np.argsort(-sims)[:4]]
+
+    def stray_question(self, later: set) -> Dict:
+        """D'abord ceux qui ressemblent à quelqu'un d'autre, puis les isolés."""
+        lessons = self.lessons(moved=True)
+        top, need = learn.limit(lessons, 1 - strays.AUTO_GAIN)
+        todo = [s for s in self.strays if not later & set(s.faces)]
+        lost = sorted((s for s in todo if not s.person), key=lambda s: -len(s.faces))
+        asked = learn.order([s for s in todo if s.person], lessons, top) + lost
+        question = None
+        if asked:
+            s = asked[0]
+            question = {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
+                        "person": s.person, "name": s.name, "owner": self.people[s.owner].name,
+                        "near": self.closest(s.faces, s.person) if s.person else [],
+                        "own": self.closest(s.faces, s.owner)}
+        return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need, "question": question}
 
     def state(self) -> Dict:
         with self.lock:
@@ -363,16 +592,25 @@ class Account:
                             "near": self.near(match) if match else []}
             answers = self.saved["answers"]
             auto = [a for a in answers if a["auto"]]
-            show = lambda a: {k: a[k] for k in ("id", "at", "name", "ok", "done", "sample", "undone")}
+            show = lambda a: {"from_name": "", **{k: v for k, v in a.items() if k in (
+                "id", "at", "name", "ok", "done", "sample", "undone", "from_name")}}
+            group_autos = [a for a in auto if not a.get("from")]
+            stray_autos = [a for a in auto if a.get("from")]
             sizes: Dict[str, int] = {}
             for p in self.people.values():
-                if p.name:
-                    sizes[p.name] = sizes.get(p.name, 0) + len(self.groups.get(p.id, []))
+                if p.name and p.id in self.groups:
+                    sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
                     "left": len(asked), "nameless": len(unmatched), "question": question,
                     "names": sorted(sizes, key=lambda n: -sizes[n]),
-                    "stats": {"auto": sum(not a["undone"] for a in auto), "wrong": sum(a["undone"] for a in auto),
+                    "strays": {**self.stray_question(later),
+                               "auto": sum(not a["undone"] for a in stray_autos),
+                               "wrong": sum(a["undone"] for a in stray_autos),
+                               "you": sum(a["done"] in ("move", "out") and not a["auto"] and not a["undone"]
+                                          for a in answers)},
+                    "stats": {"auto": sum(not a["undone"] for a in group_autos),
+                              "wrong": sum(a["undone"] for a in group_autos),
                               "you": sum(a["done"] == "merge" and not a["auto"] and not a["undone"] for a in answers)},
                     "autos": [show(a) for a in reversed(auto) if not a["undone"] and a["faces"]][:40],
                     "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]][:6]}
@@ -386,7 +624,7 @@ class Account:
                 count = self.run_automatic()
                 if not count:
                     break
-                log(f"{count} groupe(s) rangé(s) automatiquement")
+                log(f"{count} rangement(s) automatique(s)")
         except ImmichError as exc:
             self.error = str(exc)
             log(str(exc))
@@ -401,12 +639,22 @@ class Account:
             self.working = False
 
     def recover(self) -> None:
-        """Fusion faite par Immich mais pas encore notée (arrêt entre les deux)."""
+        """Changement fait par Immich mais pas encore noté (arrêt entre les deux)."""
         path = self.path.with_suffix(".pending")
         with self.lock:
             if not path.exists():
                 return
             p = json.loads(path.read_text())
+            if p.get("from"):
+                with immich.connect() as db:
+                    p["faces"] = immich.still_in(db, p["faces"], p["person"])
+                if p["faces"]:
+                    self.note(**p)
+                    if p["name"] and not p["auto"]:
+                        self.confirm(p["faces"], p["name"])
+                        self.save()
+                path.unlink()
+                return
             with immich.connect() as db:
                 merged = p["group"] not in immich.people(db, self.user) and \
                     immich.still_in(db, p["faces"], p["person"])
@@ -584,6 +832,7 @@ def selftest() -> None:
     global CONFIG_DIR
     import tempfile
     learn.selftest()
+    strays.selftest()
     assert spread(list(range(10)), 4) == [0, 3, 6, 9] and spread([1], 4) == [1]
     with tempfile.TemporaryDirectory() as tmp:
         CONFIG_DIR = Path(tmp)
@@ -598,11 +847,16 @@ def selftest() -> None:
         account.note("g4", "p", "Léa", None, True, done="merge")
         assert account.lessons() == [Answer(.3, "léa", True), Answer(.5, "léa", False)]
         assert account.rejected() == {"g3": {"léa"}}
+        account.note("f1", "m", "Marie", .4, True, done="move", faces=["f1"], **{"from": "p", "from_name": "Léa"})
+        account.note("f2", "g9", "", None, True, done="out", faces=["f2"], **{"from": "p", "from_name": "Léa"})
+        assert account.lessons(moved=True) == [Answer(.4, "marie", True)] and len(account.lessons()) == 2
+        assert account.rejected() == {"g3": {"léa"}, "g9": {"léa"}}
+        del account.saved["answers"][4:]
         auto["undone"] = True                  # erreur de l'automatique : un « non » de plus
         yes["undone"] = True                   # réponse reprise : ne compte plus
         assert account.lessons() == [Answer(.25, "léa", False), Answer(.5, "léa", False)]
         assert account.rejected() == {"g2": {"léa"}, "g3": {"léa"}}
-        assert Account(user).saved["next"] == 5
+        assert Account(user).saved["next"] == 7
         assert all(p.stat().st_mode & 0o77 == 0 for p in CONFIG_DIR.iterdir())
     print("selftest OK")
 

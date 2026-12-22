@@ -28,6 +28,8 @@ form.add{display:flex;gap:8px;margin-top:12px}form.add input{margin:0;min-width:
 progress{display:block;width:100%;height:10px;margin:8px 0;accent-color:var(--acc)}
 label.sw{display:flex;gap:10px;align-items:center;min-height:44px}label.sw input{width:22px;height:22px;accent-color:var(--acc)}
 #mode{display:block}
+#tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+#tabs [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 small a{color:inherit;display:inline-block;padding:12px 0}
 .row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
 .row>div:nth-child(2){flex:1;min-width:0}.mini{display:flex;gap:4px;flex:none}.mini img{width:44px}
@@ -48,6 +50,7 @@ small a{color:inherit;display:inline-block;padding:12px 0}
     </form>
   </section>
   <section id="app" hidden>
+    <div id="tabs"><button class="b" id="tabStrays"></button><button class="b" id="tabGroups"></button></div>
     <p class="soft" id="lead"></p>
     <div id="question"></div>
     <div class="card">
@@ -65,7 +68,7 @@ small a{color:inherit;display:inline-block;padding:12px 0}
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-let data = null, shown = "", toastTimer = 0, pollTimer = 0;
+let data = null, tab = "", shown = "", toastTimer = 0, pollTimer = 0;
 function el(tag, props = {}, ...kids) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...kids);
@@ -97,7 +100,37 @@ async function act(path, body) {
   try { const r = await call(path, body); if (r.said) toast(r.said, r.undo); } catch (e) { error = e; }
   shown = "";
   await load().catch((e) => { error = error || e; });
+  document.querySelectorAll("#tabs button").forEach((b) => { b.disabled = false; });
   if (error) { fail(error); scrollTo(0, 0); }
+}
+const strip = (title, faces, name) => faces.length ? [el("small", {textContent: title}),
+  el("div", {className: "faces"}, ...faces.map((f) => img(f, name)))] : [];
+const big = (textContent, onclick, main) => el("button", {className: "b big" + (main ? " main" : ""), textContent, onclick});
+function others(box, send, open, quick) {
+  const input = el("input", {placeholder: "Prénom", maxLength: 80, required: true, autocomplete: "off"});
+  input.setAttribute("aria-label", "Prénom");
+  input.setAttribute("list", "known");
+  const add = el("form", {className: "add", hidden: !open}, input,
+    el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n}))),
+    el("button", {className: "b main", textContent: "OK"}));
+  add.onsubmit = (e) => { e.preventDefault(); send("other", input.value); };
+  const names = el("div", {className: "names"},
+    ...quick.map((n) => el("button", {className: "b", textContent: n, onclick: () => send("other", n)})));
+  if (!open) names.append(el("button", {className: "b", textContent: "C'est quelqu'un d'autre…", onclick: () => { add.hidden = false; input.focus(); }}));
+  names.append(el("button", {className: "b", textContent: "Inconnu", onclick: () => send("unknown")}),
+    el("button", {className: "b quiet", textContent: "Je ne sais pas", onclick: () => send("later")}));
+  box.append(names, add);
+  return box;
+}
+function askStray(q) {
+  const send = (kind, name) => act("/api/answer", {group: q.group, person: q.person, kind, name});
+  return others(el("article", {className: "card"},
+    el("h2", {textContent: q.name ? `${q.owner} ou ${q.name} ?` : `Est-ce bien ${q.owner} ?`}),
+    ...strip(plural(q.count, "visage rangé", "visages rangés") + " chez " + q.owner, q.faces, "Visage à vérifier"),
+    ...strip("D'autres photos de " + q.owner, q.own, q.owner),
+    ...(q.name ? strip("Photos de " + q.name, q.near, q.name) : []),
+    el("div", {className: "two"}, ...(q.name ? [big(q.owner, () => send("stay")), big(q.name, () => send("yes"), true)]
+      : [big("Non", () => send("no")), big("Oui", () => send("stay"), true)]))), send, false, []);
 }
 function ask(q) {
   const send = (kind, name) => act("/api/answer", {group: q.group, person: q.person, kind, name});
@@ -107,23 +140,8 @@ function ask(q) {
     el("div", {className: "faces"}, ...q.faces.map((f) => img(f, "Visage sans nom"))));
   if (q.name) box.append(el("small", {textContent: "Photos déjà au nom de " + q.name}),
     el("div", {className: "faces"}, ...q.near.map((f) => img(f, q.name))),
-    el("div", {className: "two"},
-      el("button", {className: "b big", textContent: "Non", onclick: () => send("no")}),
-      el("button", {className: "b big main", textContent: "Oui", onclick: () => send("yes")})));
-  const input = el("input", {placeholder: "Prénom", maxLength: 80, required: true, autocomplete: "off"});
-  input.setAttribute("aria-label", "Prénom");
-  input.setAttribute("list", "known");
-  const add = el("form", {className: "add", hidden: !!q.name}, input,
-    el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n}))),
-    el("button", {className: "b main", textContent: "OK"}));
-  add.onsubmit = (e) => { e.preventDefault(); send("other", input.value); };
-  const names = el("div", {className: "names"});
-  if (!q.name) names.append(...data.names.slice(0, 6).map((n) => el("button", {className: "b", textContent: n, onclick: () => send("other", n)})));
-  else names.append(el("button", {className: "b", textContent: "C'est quelqu'un d'autre…", onclick: () => { add.hidden = false; input.focus(); }}));
-  names.append(el("button", {className: "b", textContent: "Inconnu", onclick: () => send("unknown")}),
-    el("button", {className: "b quiet", textContent: "Je ne sais pas", onclick: () => send("later")}));
-  box.append(names, add);
-  return box;
+    el("div", {className: "two"}, big("Non", () => send("no")), big("Oui", () => send("yes"), true)));
+  return others(box, send, !q.name, q.name ? [] : data.names.slice(0, 6));
 }
 function row(a, text, button) {
   return el("div", {className: "row"}, el("div", {className: "mini"}, ...a.sample.slice(0, 2).map((f) => img(f, "Visage rangé"))),
@@ -131,23 +149,34 @@ function row(a, text, button) {
       el("small", {textContent: new Date(a.at * 1000).toLocaleString("fr-FR", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})})),
     el("button", {className: "b", textContent: button, onclick: () => act("/api/undo", {id: a.id})}));
 }
+const label = (a) => a.done === "out" ? `Retiré de ${a.from_name}` : a.done === "keep" ? `Bien ${a.from_name}`
+  : a.from_name && a.ok ? `${a.from_name} → ${a.name}` : a.ok ? a.name : a.done === "ignore" ? "Inconnu" : `Pas ${a.name}`;
 function draw() {
-  const {question: q, stats, need, of} = data;
+  // Les mal rangés d'abord : ils faussent aussi les exemples. Ensuite, au choix.
+  const chosen = tab || (data.strays.left ? "strays" : "groups"), wrong = chosen === "strays", s = data.strays;
+  const {question: q, need} = wrong ? s : data, stats = wrong ? s : data.stats, of = data.of;
+  $("tabs").hidden = !data.ready;
+  $("tabStrays").textContent = "Mal rangés" + (s.left ? ` (${s.left})` : "");
+  $("tabGroups").textContent = "Sans nom" + (data.left + data.nameless ? ` (${data.left + data.nameless})` : "");
+  $("tabStrays").setAttribute("aria-pressed", wrong);
+  $("tabGroups").setAttribute("aria-pressed", !wrong);
   $("lead").textContent = !data.ready ? (data.error ? "" : "Je compare les visages, un instant…")
+    : wrong ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
+      : data.working ? "Je cherche la suite…" : "Aucun visage ne semble mal rangé.")
     : data.left ? `${plural(data.left, "groupe ressemble", "groupes ressemblent")} à quelqu'un que tu as nommé.`
     : data.nameless ? `${plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent")} à personne de connu. Les plus gros d'abord.`
     : data.working ? "Je cherche la suite…" : "Tout est rangé. Je continue de surveiller les nouvelles photos.";
   if (data.error) fail(new Error(data.error));
-  const key = q ? q.group + q.person : "";
-  if (key !== shown || !key) { $("question").replaceChildren(...(q ? [ask(q)] : [])); shown = key; }
+  const key = q ? chosen + q.group + q.person : "";
+  if (key !== shown || !key) { $("question").replaceChildren(...(q ? [wrong ? askStray(q) : ask(q)] : [])); shown = key; }
   $("mode").textContent = !data.auto ? "Automatique coupé" : need ? `Encore ${plural(need, "« Oui »", "« Oui »")} avant que je range seul` : "Je range seul les cas les plus sûrs";
   $("bar").hidden = !need; $("bar").value = (of - need) / of;
-  $("learned").textContent = `Groupes rangés par toi : ${stats.you}. Automatiquement : ${stats.auto}${stats.wrong ? ` (et ${plural(stats.wrong, "erreur corrigée", "erreurs corrigées")})` : ""}.`;
+  $("learned").textContent = `${wrong ? "Corrections" : "Groupes rangés"} par toi : ${stats.you}. Automatiquement : ${stats.auto}${stats.wrong ? ` (et ${plural(stats.wrong, "erreur corrigée", "erreurs corrigées")})` : ""}.`;
   $("auto").checked = data.auto;
   $("autoBox").hidden = !data.autos.length;
-  $("autos").replaceChildren(...data.autos.map((a) => row(a, a.name, "Erreur")));
+  $("autos").replaceChildren(...data.autos.map((a) => row(a, label(a), "Erreur")));
   $("recentBox").hidden = !data.recent.length;
-  $("recent").replaceChildren(...data.recent.map((a) => row(a, a.ok ? a.name : a.done === "ignore" ? "Inconnu" : `Pas ${a.name}`, "Annuler")));
+  $("recent").replaceChildren(...data.recent.map((a) => row(a, label(a), "Annuler")));
 }
 async function load() {
   data = await call("/api/state");
@@ -156,6 +185,8 @@ async function load() {
   clearTimeout(pollTimer);
   if (data.working) pollTimer = setTimeout(() => load().catch(fail), 2500);
 }
+$("tabStrays").onclick = () => { tab = "strays"; draw(); };
+$("tabGroups").onclick = () => { tab = "groups"; draw(); };
 $("auto").onchange = () => act("/api/auto", {on: $("auto").checked});
 $("login").querySelector("form").onsubmit = async (e) => {
   e.preventDefault();

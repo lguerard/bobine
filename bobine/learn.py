@@ -70,12 +70,12 @@ def proven(answers: Sequence[Answer]) -> Tuple[List[float], Optional[float]]:
     return yes, None
 
 
-def limit(answers: Sequence[Answer]) -> Tuple[Optional[float], int]:
+def limit(answers: Sequence[Answer], cap: float = AUTO_MAX) -> Tuple[Optional[float], int]:
     """(limite automatique, « oui » encore nécessaires)."""
     yes, _ = proven(answers)
     if len(yes) < NEED:
         return None, NEED - len(yes)
-    return min(yes[-1 - BEYOND], AUTO_MAX), 0
+    return min(yes[-1 - BEYOND], cap), 0
 
 
 def person_limit(answers: Sequence[Answer], name: str, top: float) -> Optional[float]:

@@ -90,11 +90,20 @@ def rename(key: str, person: str, name: str) -> None:
     api(key, "PUT", f"/people/{person}", {"name": name})
 
 
+def move(key: str, faces: List[str], person: str) -> None:
+    for face in faces:
+        api(key, "PUT", f"/faces/{person}", {"id": face})
+
+
+def new_group(key: str) -> str:
+    """Nouveau groupe sans nom, encore vide."""
+    return api(key, "POST", "/people", {})["id"]
+
+
 def split(key: str, faces: List[str]) -> str:
     """Remettre des visages dans un nouveau groupe sans nom."""
-    group = api(key, "POST", "/people", {})["id"]
-    for face in faces:
-        api(key, "PUT", f"/faces/{group}", {"id": face})
+    group = new_group(key)
+    move(key, faces, group)
     return group
 
 
