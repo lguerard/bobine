@@ -521,7 +521,7 @@ class Handler(BaseHTTPRequestHandler):
     def get(self) -> None:
         path = self.path.split("?")[0]
         if path == "/":
-            return self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            return self.reply(200, PAGE.read_bytes().replace(b"{{version}}", VERSION.encode()), "text/html; charset=utf-8")
         if path == "/health":
             return self.reply(200, {"version": VERSION})
         account = self.account()
