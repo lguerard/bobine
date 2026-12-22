@@ -1,0 +1,191 @@
+"""Immich : lecture dans sa base (empreintes des visages, que l'API ne donne
+pas), et toute modification par son API, avec la clé du compte connecté."""
+
+import io
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Dict, List, NamedTuple, Optional
+
+import numpy as np
+import psycopg
+from PIL import Image
+
+URL = os.environ.get("IMMICH_URL", "http://immich-server:2283").rstrip("/")
+KEY_NAME = "Bobine (visages)"
+# Rien d'autre : ni téléchargement, ni suppression de photos.
+PERMISSIONS = ["person.read", "person.create", "person.update", "person.merge", "person.reassign",
+               "face.read", "face.update", "asset.read", "asset.view"]
+
+
+class ImmichError(Exception):
+    pass
+
+
+# --- API ----------------------------------------------------------------------------
+
+def call(method: str, path: str, body=None, headers: Optional[Dict] = None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(f"{URL}/api{path}", data=data, method=method,
+                                 headers={**({"Content-Type": "application/json"} if data else {}),
+                                          **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read()
+    except OSError as exc:
+        raise ImmichError(f"Immich ne répond pas ({exc})") from exc
+
+
+def api(key: str, method: str, path: str, body=None):
+    status, raw = call(method, path, body, {"x-api-key": key})
+    if status == 401:
+        raise ImmichError("La clé d'Immich n'est plus valable : reconnecte-toi.")
+    if status >= 300:
+        raise ImmichError(f"Immich a refusé ({status}) : {raw[:200].decode(errors='replace')}")
+    return json.loads(raw) if raw else None
+
+
+def login(email: str, password: str) -> Optional[Dict]:
+    status, raw = call("POST", "/auth/login", {"email": email, "password": password})
+    if status in (400, 401):
+        return None
+    if status >= 300:
+        raise ImmichError(f"Connexion à Immich refusée ({status}).")
+    return json.loads(raw)
+
+
+def new_key(token: str) -> str:
+    auth = {"Authorization": f"Bearer {token}"}
+    status, raw = call("POST", "/api-keys", {"name": KEY_NAME, "permissions": PERMISSIONS}, auth)
+    if status >= 300:
+        raise ImmichError(f"Immich a refusé de créer la clé ({status}) : {raw[:200].decode(errors='replace')}")
+    return json.loads(raw)["secret"]
+
+
+def logout(token: str) -> None:
+    call("POST", "/auth/logout", {}, {"Authorization": f"Bearer {token}"})
+
+
+def key_works(key: str) -> bool:
+    return call("GET", "/people?size=1", None, {"x-api-key": key})[0] == 200
+
+
+def merge(key: str, person: str, group: str) -> None:
+    status, raw = call("POST", "/people/merge", {"ids": [person, group]}, {"x-api-key": key})
+    if status == 404:                          # avant la 3.2.1
+        result = api(key, "POST", f"/people/{person}/merge", {"ids": [group]})
+    elif status >= 300:
+        raise ImmichError(f"Immich a refusé la fusion ({status}) : {raw[:200].decode(errors='replace')}")
+    else:
+        result = json.loads(raw)
+    if not any(r.get("id") == group and r.get("success") for r in result):
+        raise ImmichError("Immich n'a pas fusionné ce groupe.")
+
+
+def rename(key: str, person: str, name: str) -> None:
+    api(key, "PUT", f"/people/{person}", {"name": name})
+
+
+def split(key: str, faces: List[str]) -> str:
+    """Remettre des visages dans un nouveau groupe sans nom."""
+    group = api(key, "POST", "/people", {})["id"]
+    for face in faces:
+        api(key, "PUT", f"/faces/{group}", {"id": face})
+    return group
+
+
+def face_image(key: str, face: str, asset: str) -> Optional[bytes]:
+    """Le visage, recadré avec de la marge dans l'aperçu de la photo."""
+    box = next((f for f in api(key, "GET", f"/faces?id={asset}") if f["id"] == face), None)
+    status, raw = call("GET", f"/assets/{asset}/thumbnail?size=preview&edited=true", None, {"x-api-key": key})
+    if status != 200 or not box or not box["imageWidth"]:
+        return None
+    img = Image.open(io.BytesIO(raw)).convert("RGB")
+    sx, sy = img.width / box["imageWidth"], img.height / box["imageHeight"]
+    x1, x2 = box["boundingBoxX1"] * sx, box["boundingBoxX2"] * sx
+    y1, y2 = box["boundingBoxY1"] * sy, box["boundingBoxY2"] * sy
+    side = max(x2 - x1, y2 - y1, 8) * 1.6
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    crop = img.crop((max(0, int(cx - side / 2)), max(0, int(cy - side / 2)),
+                     min(img.width, int(cx + side / 2)), min(img.height, int(cy + side / 2))))
+    crop.thumbnail((320, 320))
+    out = io.BytesIO()
+    crop.save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+# --- base, en lecture seule ------------------------------------------------------------
+
+class Face(NamedTuple):
+    id: str
+    group: str
+    asset: str
+
+
+class Person(NamedTuple):
+    id: str
+    name: str
+    hidden: bool
+
+
+def connect():
+    try:
+        return psycopg.connect(host=os.environ.get("DB_HOST", "database"), port=os.environ.get("DB_PORT", "5432"),
+                               user=os.environ["DB_USERNAME"], password=os.environ["DB_PASSWORD"],
+                               dbname=os.environ["DB_DATABASE_NAME"], connect_timeout=10, autocommit=True,
+                               options="-c default_transaction_read_only=on")
+    except psycopg.Error as exc:
+        raise ImmichError(f"La base d'Immich ne répond pas ({exc})") from exc
+
+
+def people(db, user: str) -> Dict[str, Person]:
+    rows = db.execute('SELECT "personGroupId"::text, name, "isHidden" FROM person WHERE "ownerId" = %s', (user,))
+    return {r[0]: Person(r[0], r[1].strip(), r[2]) for r in rows}
+
+
+def faces(db, user: str) -> List[Face]:
+    """Visages rangés dans un groupe, du plus ancien au plus récent."""
+    return [Face(*r) for r in db.execute(
+        'SELECT f.id::text, f."personGroupId"::text, f."assetId"::text FROM asset_face f '
+        'JOIN asset a ON a.id = f."assetId" '
+        'WHERE a."ownerId" = %s AND f."personGroupId" IS NOT NULL AND f."deletedAt" IS NULL '
+        'AND f."isVisible" AND a."deletedAt" IS NULL AND a.visibility <> \'locked\' '
+        'ORDER BY a."fileCreatedAt", f.id', (user,))]
+
+
+def embeddings(db, ids: List[str]) -> Dict[str, np.ndarray]:
+    out: Dict[str, np.ndarray] = {}
+    with db.cursor(binary=True) as cur:
+        for i in range(0, len(ids), 2000):
+            cur.execute('SELECT "faceId"::text, embedding FROM face_search WHERE "faceId" = ANY(%s::uuid[])',
+                        (ids[i:i + 2000],))
+            for face, raw in cur:
+                # Format binaire de pgvector : dimension, réservé, puis des float4.
+                v = np.frombuffer(raw, ">f4", offset=4).astype(np.float32)
+                norm = float(np.linalg.norm(v))
+                if norm:
+                    out[face] = v / norm
+    return out
+
+
+def group_faces(db, user: str, group: str) -> List[str]:
+    """TOUS les visages du groupe, même masqués : de quoi le recréer."""
+    return [r[0] for r in db.execute(
+        'SELECT f.id::text FROM asset_face f JOIN asset a ON a.id = f."assetId" '
+        'WHERE a."ownerId" = %s AND f."personGroupId" = %s AND f."deletedAt" IS NULL', (user, group))]
+
+
+def still_in(db, ids: List[str], group: str) -> List[str]:
+    return [r[0] for r in db.execute(
+        'SELECT id::text FROM asset_face WHERE id = ANY(%s::uuid[]) AND "personGroupId" = %s', (ids, group))]
+
+
+def own_face(db, user: str, face: str) -> Optional[str]:
+    """Photo d'un visage, si elle appartient bien à ce compte."""
+    row = db.execute('SELECT a.id::text FROM asset_face f JOIN asset a ON a.id = f."assetId" '
+                     'WHERE f.id = %s AND a."ownerId" = %s AND a.visibility <> \'locked\'', (face, user)).fetchone()
+    return row[0] if row else None

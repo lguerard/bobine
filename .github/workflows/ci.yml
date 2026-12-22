@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install pyflakes "pillow>=11,<13" "numpy>=2,<3" "psycopg[binary]>=3.2,<4"
+      - name: Lint
+        run: python -m pyflakes bobine
+      - name: Self-test
+        run: python -m bobine --selftest
+      - name: Page script parses
+        run: |
+          node -e "const h=require('fs').readFileSync('bobine/page.html','utf8');
+          new Function(h.slice(h.indexOf('<script>')+8,h.indexOf('</script>')));"

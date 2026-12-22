@@ -1,0 +1,18 @@
+# À ajouter au compose d'Immich (même réseau : Bobine lit sa base).
+services:
+  bobine:
+    image: ghcr.io/lguerard/bobine:latest
+    container_name: bobine
+    user: "1000:1000"               # propriétaire de ./bobine
+    environment:
+      TZ: Europe/Paris
+      IMMICH_URL: http://immich-server:2283
+      DB_HOST: database
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_DATABASE_NAME: ${DB_DATABASE_NAME}
+    volumes:
+      - ./bobine:/config            # réponses, clé d'API Immich de chaque compte
+    ports:
+      - "8103:8103"
+    restart: unless-stopped

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Bobine</title>
+<style>
+:root{--bg:#f3f4f7;--card:#fff;--ink:#1b2030;--soft:#5b6377;--line:#d8dce6;--acc:#3a4fb8;--on:#fff;--warn:#a03a20}
+@media (prefers-color-scheme:dark){:root{--bg:#12141b;--card:#1b1e28;--ink:#e8eaf2;--soft:#9aa2b6;--line:#303546;--acc:#9fb0ff;--on:#141a35;--warn:#f2a48b}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:20px 16px 96px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:21px;margin:0 0 12px}h3{font-size:18px;margin:32px 0 10px}
+p{margin:0 0 14px}.soft,small{color:var(--soft)}small{font-size:14px}.err{color:var(--warn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.faces{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 14px}
+.faces img,.mini img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--line)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.names{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button,input{font:inherit;color:inherit}
+.b{min-height:46px;padding:8px 16px;border-radius:23px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.b.main{background:var(--acc);border-color:var(--acc);color:var(--on)}.b.big{min-height:56px;border-radius:28px;font-size:18px;font-weight:600}
+.b.quiet{border-color:transparent;background:none;color:var(--soft)}.b:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input:not([type=checkbox]){width:100%;min-height:46px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);margin-bottom:10px}
+form.add{display:flex;gap:8px;margin-top:12px}form.add input{margin:0;min-width:0}
+progress{display:block;width:100%;height:10px;margin:8px 0;accent-color:var(--acc)}
+label.sw{display:flex;gap:10px;align-items:center;min-height:44px}label.sw input{width:22px;height:22px;accent-color:var(--acc)}
+#mode{display:block}
+.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row>div:nth-child(2){flex:1;min-width:0}.mini{display:flex;gap:4px;flex:none}.mini img{width:44px}
+#toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:568px;margin:auto;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+#toast button{background:none;border:0;text-decoration:underline;min-height:40px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+  <h1>Bobine</h1>
+  <p id="error" class="err" role="alert"></p>
+  <section id="login" hidden>
+    <p class="soft">Connecte-toi avec ton compte Immich.</p>
+    <form class="card">
+      <label>Adresse e-mail<input name="email" type="email" autocomplete="username" required></label>
+      <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="b main">Se connecter</button>
+    </form>
+  </section>
+  <section id="app" hidden>
+    <p class="soft" id="lead"></p>
+    <div id="question"></div>
+    <div class="card">
+      <strong id="mode"></strong>
+      <progress id="bar" max="1" value="0"></progress>
+      <small id="learned"></small>
+      <label class="sw"><input type="checkbox" id="auto">Ranger seul les cas sûrs</label>
+    </div>
+    <div id="autoBox"><h3>Rangés automatiquement</h3><div id="autos" class="card"></div></div>
+    <div id="recentBox"><h3>Tes dernières réponses</h3><div id="recent" class="card"></div></div>
+  </section>
+</main>
+<div id="toast" role="status" hidden><span></span><button>Annuler</button></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let data = null, shown = "", toastTimer = 0, pollTimer = 0;
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+async function call(path, body) {
+  const r = await fetch(path, body && {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "application/json"}});
+  const out = await r.json().catch(() => ({error: "Réponse illisible."}));
+  if (r.status === 401) { $("login").hidden = false; $("app").hidden = true; }
+  if (!r.ok) throw new Error(out.error || "Erreur " + r.status);
+  return out;
+}
+const fail = (e) => { $("error").textContent = e instanceof TypeError ? "Le serveur ne répond pas." : e.message; };
+const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
+const img = (id, alt) => el("img", {src: "/face/" + id, alt, loading: "lazy"});
+function toast(text, id) {
+  clearTimeout(toastTimer);
+  $("toast").hidden = false;
+  $("toast").firstElementChild.textContent = text;
+  const b = $("toast").lastElementChild;
+  b.hidden = !id;
+  b.onclick = () => act("/api/undo", {id});
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 7000);
+}
+async function act(path, body) {
+  document.querySelectorAll("#app button").forEach((b) => { b.disabled = true; });
+  $("error").textContent = "";
+  let error = null;
+  try { const r = await call(path, body); if (r.said) toast(r.said, r.undo); } catch (e) { error = e; }
+  shown = "";
+  await load().catch((e) => { error = error || e; });
+  if (error) { fail(error); scrollTo(0, 0); }
+}
+function ask(q) {
+  const send = (kind, name) => act("/api/answer", {group: q.group, person: q.person, kind, name});
+  const box = el("article", {className: "card"},
+    el("h2", {textContent: q.name ? `Est-ce ${q.name} ?` : "Qui est-ce ?"}),
+    el("small", {textContent: plural(q.photos, "photo", "photos") + " sans nom"}),
+    el("div", {className: "faces"}, ...q.faces.map((f) => img(f, "Visage sans nom"))));
+  if (q.name) box.append(el("small", {textContent: "Photos déjà au nom de " + q.name}),
+    el("div", {className: "faces"}, ...q.near.map((f) => img(f, q.name))),
+    el("div", {className: "two"},
+      el("button", {className: "b big", textContent: "Non", onclick: () => send("no")}),
+      el("button", {className: "b big main", textContent: "Oui", onclick: () => send("yes")})));
+  const input = el("input", {placeholder: "Prénom", maxLength: 80, required: true, autocomplete: "off"});
+  input.setAttribute("aria-label", "Prénom");
+  input.setAttribute("list", "known");
+  const add = el("form", {className: "add", hidden: !!q.name}, input,
+    el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n}))),
+    el("button", {className: "b main", textContent: "OK"}));
+  add.onsubmit = (e) => { e.preventDefault(); send("other", input.value); };
+  const names = el("div", {className: "names"});
+  if (!q.name) names.append(...data.names.slice(0, 6).map((n) => el("button", {className: "b", textContent: n, onclick: () => send("other", n)})));
+  else names.append(el("button", {className: "b", textContent: "C'est quelqu'un d'autre…", onclick: () => { add.hidden = false; input.focus(); }}));
+  names.append(el("button", {className: "b", textContent: "Inconnu", onclick: () => send("unknown")}),
+    el("button", {className: "b quiet", textContent: "Je ne sais pas", onclick: () => send("later")}));
+  box.append(names, add);
+  return box;
+}
+function row(a, text, button) {
+  return el("div", {className: "row"}, el("div", {className: "mini"}, ...a.sample.slice(0, 2).map((f) => img(f, "Visage rangé"))),
+    el("div", {}, el("strong", {textContent: text}), el("br"),
+      el("small", {textContent: new Date(a.at * 1000).toLocaleString("fr-FR", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})})),
+    el("button", {className: "b", textContent: button, onclick: () => act("/api/undo", {id: a.id})}));
+}
+function draw() {
+  const {question: q, stats, need, of} = data;
+  $("lead").textContent = !data.ready ? (data.error ? "" : "Je compare les visages, un instant…")
+    : data.left ? `${plural(data.left, "groupe ressemble", "groupes ressemblent")} à quelqu'un que tu as nommé.`
+    : data.nameless ? `${plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent")} à personne de connu. Les plus gros d'abord.`
+    : data.working ? "Je cherche la suite…" : "Tout est rangé. Je continue de surveiller les nouvelles photos.";
+  if (data.error) fail(new Error(data.error));
+  const key = q ? q.group + q.person : "";
+  if (key !== shown || !key) { $("question").replaceChildren(...(q ? [ask(q)] : [])); shown = key; }
+  $("mode").textContent = !data.auto ? "Automatique coupé" : need ? `Encore ${plural(need, "« Oui »", "« Oui »")} avant que je range seul` : "Je range seul les cas les plus sûrs";
+  $("bar").hidden = !need; $("bar").value = (of - need) / of;
+  $("learned").textContent = `Groupes rangés par toi : ${stats.you}. Automatiquement : ${stats.auto}${stats.wrong ? ` (et ${plural(stats.wrong, "erreur corrigée", "erreurs corrigées")})` : ""}.`;
+  $("auto").checked = data.auto;
+  $("autoBox").hidden = !data.autos.length;
+  $("autos").replaceChildren(...data.autos.map((a) => row(a, a.name, "Erreur")));
+  $("recentBox").hidden = !data.recent.length;
+  $("recent").replaceChildren(...data.recent.map((a) => row(a, a.ok ? a.name : a.done === "ignore" ? "Inconnu" : `Pas ${a.name}`, "Annuler")));
+}
+async function load() {
+  data = await call("/api/state");
+  $("login").hidden = true; $("app").hidden = false;
+  draw();
+  clearTimeout(pollTimer);
+  if (data.working) pollTimer = setTimeout(() => load().catch(fail), 2500);
+}
+$("auto").onchange = () => act("/api/auto", {on: $("auto").checked});
+$("login").querySelector("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  try { await call("/api/login", Object.fromEntries(new FormData(e.target))); e.target.reset(); await load(); } catch (err) { fail(err); }
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) load().catch(fail); });
+load().catch((e) => { if ($("login").hidden) fail(e); });
+</script>
+</body>
+</html>
