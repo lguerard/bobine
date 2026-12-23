@@ -348,7 +348,11 @@ class Link:
                     self.say(f"{count} photo{s} de {self.shown(k)} envoyée{s}")
 
     def send_one(self, k: str, face: immich.Face, vector: np.ndarray, model: str) -> bool:
-        raw = immich.face_image(self.account.saved["key"], face.id, face.asset, 2.2, 640, alone=True)
+        try:
+            raw = immich.face_image(self.account.saved["key"], face.id, face.asset, 2.2, 640, alone=True)
+        except immich.ImmichError as exc:      # cette photo seulement : essayer la suivante
+            self.account.log(f"photo non envoyée à Frigate : {exc}")
+            return False
         if raw and frigate.saturation(frigate.opened(raw)) < frigate.GRAY:
             raw = None
         with self.lock:
@@ -402,6 +406,7 @@ class Link:
             return
         with immich.connect() as db:
             model = immich.face_model(db)
+        failed = 0
         for folder, file in reversed(todo):
             if self.interrupted():
                 break
@@ -409,7 +414,14 @@ class Link:
                 raw = frigate.image(folder, file)
             except FrigateError:               # effacée par Frigate entre-temps
                 continue
-            self.looks[file] = frigate.look(raw, model)
+            try:
+                self.looks[file] = frigate.look(raw, model)
+            except FrigateError:               # une image illisible n'arrête pas les autres
+                failed += 1
+                if failed == 3:
+                    with self.lock:
+                        self.ask()
+                    raise
         with self.lock:
             self.ask()
 
