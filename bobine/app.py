@@ -27,9 +27,10 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import psycopg
 
-from bobine import immich, learn, strays
+from bobine import frigate, immich, learn, link, strays
 from bobine.immich import ImmichError
 from bobine.learn import Answer, Match
+from bobine.link import Link, UserError
 from bobine.strays import Stray, spread
 
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
@@ -54,10 +55,6 @@ def log(message: str) -> None:
     print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}", flush=True)
 
 
-class UserError(Exception):
-    """Message montré tel quel dans la page."""
-
-
 def write_private(path: Path, data: bytes) -> None:
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -74,7 +71,8 @@ class Account:
         self.path = CONFIG_DIR / f"{user}.json"
         self.lock = threading.RLock()
         self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
-                            "sure": None}      # visage confirmé -> nom, en minuscules
+                            "sure": None,      # visage confirmé -> nom, en minuscules
+                            "frigate": None}   # voir link.py
         if self.path.exists():
             self.saved.update(json.loads(self.path.read_text()))
         self.vectors: Dict[str, np.ndarray] = {}
@@ -90,6 +88,9 @@ class Account:
         self.working = False
         self.checked = 0.0
         self.error = ""
+        self.log = log
+        self.frigate_only: Dict[str, str] = {}   # connus de Frigate et pas d'Immich
+        self.link = Link(self)
 
     def save(self) -> None:
         answers = self.saved["answers"] = self.saved["answers"][-KEEP_ANSWERS:]
@@ -145,6 +146,9 @@ class Account:
         named = [g for g in sample if people[g].name and any(f.id in vectors for f in sample[g])]
         nameless = [g for g in sample if not people[g].name and any(f.id in vectors for f in sample[g])]
         with self.lock:
+            for p, person in people.items():   # renommée dans Immich
+                if p in self.people and person.name:
+                    self.follow_name(groups.get(p, []), self.people[p].name, person.name)
             if self.saved["sure"] is None:     # réponses d'avant la 0.2
                 self.saved["sure"] = {}
                 for a in self.saved["answers"]:
@@ -302,6 +306,16 @@ class Account:
         for f in faces:
             (self.saved["sure"] or {}).pop(f, None)
 
+    def follow_name(self, faces: List[immich.Face], old: str, new: str) -> None:
+        sure = self.saved["sure"] or {}
+        if old and old.casefold() != new.casefold():
+            sure.update({f.id: new.casefold() for f in faces if sure.get(f.id) == old.casefold()})
+
+    def rename_known(self, person: immich.Person, name: str) -> None:
+        """Nom changé par Bobine : sans attendre la prochaine lecture."""
+        self.follow_name(self.groups.get(person.id, []), person.name, name)
+        self.people[person.id] = person._replace(name=name)
+
     def forget(self, group: str) -> None:
         self.matches = [m for m in self.matches if m.group != group]
         self.unmatched = [g for g in self.unmatched if g != group]
@@ -358,6 +372,10 @@ class Account:
 
     def wake(self) -> None:
         self.dirty = True
+        _wake.set()
+
+    @staticmethod
+    def nudge() -> None:
         _wake.set()
 
     def answer(self, group: str, person: str, kind: str, raw_name="") -> Dict:
@@ -603,7 +621,8 @@ class Account:
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
                     "left": len(asked), "nameless": len(unmatched), "question": question,
-                    "names": sorted(sizes, key=lambda n: -sizes[n]),
+                    "names": sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values()),
+                    "frigate": self.link.state() if link_allowed(self) else None,
                     "strays": {**self.stray_question(later),
                                "auto": sum(not a["undone"] for a in stray_autos),
                                "wrong": sum(a["undone"] for a in stray_autos),
@@ -663,6 +682,11 @@ class Account:
             path.unlink()
 
 
+def link_allowed(account: Account) -> bool:
+    """Frigate n'a qu'une bibliothèque : un seul compte peut y être relié."""
+    return bool(frigate.URL) and not any(a.link.on for a in _accounts.values() if a is not account)
+
+
 def worker() -> None:
     while True:
         _wake.wait(60)
@@ -671,6 +695,13 @@ def worker() -> None:
         for account in list(_accounts.values()):
             if account.saved["key"] and (account.dirty or time.time() - account.checked > REFRESH):
                 account.work()
+                account.link.again = True
+            if account.link.on and account.link.again and account.ready and not account.error:
+                try:
+                    account.link.work()
+                except Exception as exc:       # ne doit pas arrêter le rangement d'Immich
+                    account.link.error = "Lien avec Frigate interrompu, voir docker logs bobine."
+                    log(f"lien avec Frigate : {exc!r}")
 
 
 # --- connexion -----------------------------------------------------------------------------------
@@ -754,7 +785,7 @@ class Handler(BaseHTTPRequestHandler):
             action()
         except UserError as exc:
             self.reply(400, {"error": str(exc)})
-        except ImmichError as exc:
+        except (ImmichError, frigate.FrigateError) as exc:
             log(str(exc))
             self.reply(502, {"error": str(exc)})
         except (BrokenPipeError, ConnectionResetError):
@@ -784,6 +815,10 @@ class Handler(BaseHTTPRequestHandler):
             data = immich.face_image(account.saved["key"], face[1], asset) if asset else None
             if data:
                 return self.reply(200, data, "image/jpeg", Cache_Control="private, max-age=86400")
+        shot = re.fullmatch(r"/camera/([^/]+)/([^/]+)", path)
+        if shot and account.link.has(*map(urllib.parse.unquote, shot.groups())):
+            return self.reply(200, frigate.image(*map(urllib.parse.unquote, shot.groups())), "image/webp",
+                              Cache_Control="private, max-age=86400")
         self.reply(404, {"error": "Introuvable."})
 
     def do_POST(self) -> None:
@@ -819,6 +854,8 @@ class Handler(BaseHTTPRequestHandler):
                                                   str(body.get("kind")), body.get("name")))
         if self.path == "/api/undo":
             return self.reply(200, account.undo(int(body.get("id") or 0)))
+        if self.path.startswith("/api/frigate/"):
+            return self.reply(200, self.frigate(account, self.path.rsplit("/", 1)[1], body))
         if self.path == "/api/auto":
             with account.lock:
                 account.saved["auto"] = body.get("on") is True
@@ -827,12 +864,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {})
         self.reply(404, {"error": "Introuvable."})
 
+    @staticmethod
+    def frigate(account: Account, action: str, body: Dict) -> Dict:
+        with _login_lock:                      # deux comptes à la fois : un seul gagne
+            if not link_allowed(account):
+                raise UserError("Frigate est déjà relié à un autre compte.")
+            if action == "link":
+                account.link.switch(body.get("on") is True)
+        if action == "answer":
+            return account.link.answer(str(body.get("id")), str(body.get("guess") or ""), str(body.get("kind")),
+                                       body.get("name"))
+        if action == "undo":
+            return account.link.undo(int(body.get("id") or 0))
+        if action == "back":
+            account.link.put_back(str(body.get("key")))
+        elif action != "link":
+            raise UserError("Demande inconnue.")
+        _wake.set()
+        return {}
+
 
 def selftest() -> None:
     global CONFIG_DIR
     import tempfile
     learn.selftest()
     strays.selftest()
+    frigate.selftest()
+    link.selftest()
     assert spread(list(range(10)), 4) == [0, 3, 6, 9] and spread([1], 4) == [1]
     with tempfile.TemporaryDirectory() as tmp:
         CONFIG_DIR = Path(tmp)

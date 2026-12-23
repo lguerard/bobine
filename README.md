@@ -25,6 +25,8 @@ dans Immich.
   étaient et compte comme un « Non ».
 - Elle regarde les nouvelles photos toutes les heures.
 
+- **[Frigate](https://frigate.video) suit**, si tu le relies (ci-dessous).
+
 Nomme aussi les proches qui se ressemblent (cousins, parents) : un sosie resté
 sans nom est la seule confusion qu'elle ne peut pas deviner.
 
@@ -50,6 +52,36 @@ Ouvre `http://<serveur>:8103` et connecte-toi avec ton compte Immich.
 | `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE_NAME` | | les mêmes que dans le `.env` d'Immich |
 | `BOBINE_PORT` | `8103` | port de la page |
 
+## Relier Frigate, dans les deux sens
+
+Immich et Frigate ont chacun leur reconnaissance de visages. Avec
+`FRIGATE_URL`, l'onglet **Caméras** apparaît ; « Relier à Frigate » démarre le
+lien, pour un seul compte Immich.
+
+- **D'Immich vers Frigate.** Quatre photos par personne nommée, choisies
+  grandes, récentes et variées. Un visage corrigé dans Immich est déplacé ou
+  retiré dans Frigate, un nom changé y change aussi. Peu de photos, exprès :
+  Frigate reconnaît moins bien avec beaucoup d'images semblables.
+- **De Frigate vers Immich.** Une de ces photos déplacée vers une autre
+  personne dans Frigate l'est aussi dans Immich, et un nom changé là-bas
+  change ici.
+- **Visages des caméras.** « Est-ce Léa ? », deviné d'après tes photos Immich :
+  la réponse entraîne Frigate. Bobine demande toujours, elle n'apprend rien
+  seule à Frigate. Ces images n'entrent pas dans ta photothèque.
+- **Photos déjà dans Frigate** qui ressemblent à quelqu'un d'autre : elle
+  demande avant d'y toucher.
+- Une personne supprimée dans Frigate n'y est pas remise, sauf avec
+  « Remettre ».
+
+Il faut Frigate 0.18 avec `face_recognition` activé, sur le même réseau Docker
+que Bobine et que le service `immich-machine-learning`. Le port 5000 de Frigate
+n'a pas de mot de passe : laisse-le dans Docker, sans le publier.
+
+| Variable | Défaut | |
+|---|---|---|
+| `FRIGATE_URL` | *(vide : pas de lien)* | port interne de Frigate, `http://frigate:5000` |
+| `IMMICH_ML_URL` | `http://immich-machine-learning:3003` | service de visages d'Immich |
+
 ## Ce qu'elle touche
 
 - **Base d'Immich : lecture seule** (les empreintes des visages, que l'API ne
@@ -58,9 +90,10 @@ Ouvre `http://<serveur>:8103` et connecte-toi avec ton compte Immich.
   limitée aux personnes, aux visages et à l'affichage des photos : ni
   suppression ni téléchargement. Supprimer la clé « Bobine (visages) » dans
   Immich coupe tout.
+- **Frigate**, si tu le relies : sa bibliothèque de visages, rien d'autre.
 - **`/config`** : les réponses et la clé de chaque compte. Le mot de passe
   n'est pas gardé.
 
-Écrite d'après Immich 3.4. Elle lit sa base directement : une mise à jour
+Écrite d'après Immich 3.4 et Frigate 0.18. Elle lit sa base directement : une mise à jour
 d'Immich qui en change la forme peut demander une mise à jour de Bobine, qui
 l'affiche alors.

@@ -107,9 +107,11 @@ def split(key: str, faces: List[str]) -> str:
     return group
 
 
-def face_image(key: str, face: str, asset: str) -> Optional[bytes]:
-    """Le visage, recadré avec de la marge dans l'aperçu de la photo."""
-    box = next((f for f in api(key, "GET", f"/faces?id={asset}") if f["id"] == face), None)
+def face_image(key: str, face: str, asset: str, room=1.6, size=320, alone=False) -> Optional[bytes]:
+    """Le visage, recadré avec de la marge dans l'aperçu de la photo.
+    ``alone`` : rien si un autre visage entre dans le cadre."""
+    boxes = api(key, "GET", f"/faces?id={asset}")
+    box = next((f for f in boxes if f["id"] == face), None)
     status, raw = call("GET", f"/assets/{asset}/thumbnail?size=preview&edited=true", None, {"x-api-key": key})
     if status != 200 or not box or not box["imageWidth"]:
         return None
@@ -117,13 +119,17 @@ def face_image(key: str, face: str, asset: str) -> Optional[bytes]:
     sx, sy = img.width / box["imageWidth"], img.height / box["imageHeight"]
     x1, x2 = box["boundingBoxX1"] * sx, box["boundingBoxX2"] * sx
     y1, y2 = box["boundingBoxY1"] * sy, box["boundingBoxY2"] * sy
-    side = max(x2 - x1, y2 - y1, 8) * 1.6
+    side = max(x2 - x1, y2 - y1, 8) * room
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-    crop = img.crop((max(0, int(cx - side / 2)), max(0, int(cy - side / 2)),
-                     min(img.width, int(cx + side / 2)), min(img.height, int(cy + side / 2))))
-    crop.thumbnail((320, 320))
+    left, top, right, bottom = (max(0, int(cx - side / 2)), max(0, int(cy - side / 2)),
+                                min(img.width, int(cx + side / 2)), min(img.height, int(cy + side / 2)))
+    if alone and any(f["id"] != face and f["boundingBoxX1"] * sx < right and f["boundingBoxX2"] * sx > left
+                     and f["boundingBoxY1"] * sy < bottom and f["boundingBoxY2"] * sy > top for f in boxes):
+        return None
+    crop = img.crop((left, top, right, bottom))
+    crop.thumbnail((size, size))
     out = io.BytesIO()
-    crop.save(out, "JPEG", quality=85)
+    crop.save(out, "JPEG", quality=92 if alone else 85)
     return out.getvalue()
 
 
@@ -179,6 +185,21 @@ def embeddings(db, ids: List[str]) -> Dict[str, np.ndarray]:
                 if norm:
                     out[face] = v / norm
     return out
+
+
+def photo_info(db, ids: List[str]) -> Dict[str, tuple]:
+    """Visage -> (côté rapporté à celui de la photo, date de la photo)."""
+    return {r[0]: (float(r[1]), float(r[2])) for r in db.execute(
+        'SELECT f.id::text, GREATEST(f."boundingBoxX2" - f."boundingBoxX1", f."boundingBoxY2" - f."boundingBoxY1")'
+        '::float / GREATEST(f."imageWidth", f."imageHeight", 1), EXTRACT(EPOCH FROM a."fileCreatedAt") '
+        'FROM asset_face f JOIN asset a ON a.id = f."assetId" WHERE f.id = ANY(%s::uuid[])', (ids,))}
+
+
+def face_model(db) -> str:
+    """Modèle de visages choisi dans les réglages d'Immich."""
+    row = db.execute("SELECT value #>> '{machineLearning,facialRecognition,modelName}' FROM system_metadata "
+                     "WHERE key = 'system-config'").fetchone()
+    return row[0] if row and row[0] else "buffalo_l"
 
 
 def group_faces(db, user: str, group: str) -> List[str]:
