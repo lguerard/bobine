@@ -36,6 +36,7 @@ WRONG = 0.60               # la photo enregistrée ne ressemble pas au visage en
 GUESS = 0.70               # au-delà, pas de prénom proposé pour un visage de caméra
 STRANGER = 0.45            # même inconnu qu'une fois précédente
 SURE = 0.90                # déjà bien reconnu par Frigate : rien à apprendre
+SAME = 0.85                # ressemblance d'une photo d'Immich et de sa copie dans Frigate
 LIBRARY_FAR, LIBRARY_GAIN = 0.50, 0.15   # photo de Frigate chez la mauvaise personne
 CAMERA_MAX = 30            # images de caméra par personne, conseil de Frigate
 EACH = 2                   # images apprises par passage devant la caméra
@@ -111,6 +112,7 @@ class Link:
         self.lock: threading.RLock = account.lock
         self.library: Dict[str, List[str]] = {}
         self.looks: Dict[str, Look] = {}
+        self.shas: Dict[str, str] = {}
         self.examples: Dict[str, np.ndarray] = {}      # clé -> empreintes d'Immich
         self.questions: List[Question] = []
         self.again = True
@@ -167,8 +169,8 @@ class Link:
                 if not self.interrupted():     # sinon, ce qu'on sait d'Immich est périmé
                     self.correct()
                 self.account.save()
+            self.look()                        # d'abord : reconnaît les photos déjà envoyées
             self.send()
-            self.look()
             self.error = ""
         except FrigateError as exc:
             self.error = f"Frigate : {exc}."
@@ -403,6 +405,8 @@ class Link:
             self.ask()
         todo = [(folder, f) for folder, f in files if f not in self.looks]
         if not todo:
+            with self.lock:
+                self.adopt()
             return
         with immich.connect() as db:
             model = immich.face_model(db)
@@ -414,6 +418,7 @@ class Link:
                 raw = frigate.image(folder, file)
             except FrigateError:               # effacée par Frigate entre-temps
                 continue
+            self.shas[file] = hashlib.sha256(raw).hexdigest()
             try:
                 self.looks[file] = frigate.look(raw, model)
             except FrigateError:               # une image illisible n'arrête pas les autres
@@ -423,7 +428,35 @@ class Link:
                         self.ask()
                     raise
         with self.lock:
+            self.adopt()
             self.ask()
+
+    def adopt(self) -> None:
+        """Photos envoyées sans que Bobine l'ait noté (ancien script, arrêt au
+        milieu) : retrouver leur visage dans Immich, pour qu'elles suivent les
+        corrections, et retirer les copies exactes."""
+        sent, vectors, persons = self.data["sent"], self.account.vectors, self.persons()
+        for folder in [f for f in self.library if f != TRAIN]:
+            noted = {e["sha"] for e in sent.values() if e["folder"] == folder}
+            copies = []
+            for file in [f for f in self.own(folder) if UPLOAD.search(f) and f in self.shas]:
+                sha, v = self.shas[file], self.seen(file)
+                if sha in noted:
+                    copies.append(file)
+                    continue
+                noted.add(sha)
+                faces = [f.id for p in persons.get(key(folder), []) for f in self.account.fine.get(p.id, [])
+                         if f.id in vectors and f.id not in sent]
+                if v is None or not faces:
+                    continue
+                sims = np.stack([vectors[f] for f in faces]) @ v
+                if float(sims.max()) >= SAME:
+                    sent[faces[int(sims.argmax())]] = {"folder": folder, "file": file, "sha": sha}
+            if copies:
+                frigate.delete(folder, copies)
+                self.reload()
+                self.say(f"photos en double retirées de {folder} : {len(copies)}")
+        self.account.save()
 
     def seen(self, file: str) -> Optional[np.ndarray]:
         return self.looks[file].vector if file in self.looks else None

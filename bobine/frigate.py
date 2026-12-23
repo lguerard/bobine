@@ -38,7 +38,10 @@ class Look(NamedTuple):
 
 def request(method: str, url: str, data: Optional[bytes] = None, ctype: str = "application/json",
             timeout: int = 60) -> bytes:
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": ctype} if data else {})
+    # Frigate garde ses réponses 5 s : sans cet en-tête (celui de sa propre page),
+    # la liste relue juste après un envoi serait encore l'ancienne.
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "X-Cache-Bypass": "1", **({"Content-Type": ctype} if data else {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
