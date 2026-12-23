@@ -31,6 +31,10 @@ class NoFace(FrigateError):
     """Frigate n'a pas trouvé de visage sur cette photo : en envoyer une autre."""
 
 
+class Failed(FrigateError):
+    """Frigate a échoué : à cause de cette photo, ou parce qu'il est bloqué."""
+
+
 class Look(NamedTuple):
     vector: Optional[np.ndarray]   # None : trop petit, flou ou infrarouge
     side: int
@@ -51,7 +55,8 @@ def request(method: str, url: str, data: Optional[bytes] = None, ctype: str = "a
             why = str(json.loads(raw).get("message"))
         except (ValueError, AttributeError):
             why = raw[:120].decode(errors="replace")
-        raise (NoFace if why.startswith("No face") else FrigateError)(f"refus {exc.code} : {why}") from exc
+        kind = NoFace if why.startswith("No face") else Failed if why.startswith("Could not process") else FrigateError
+        raise kind(f"refus {exc.code} : {why.rstrip('.')}") from exc
     except OSError as exc:
         raise FrigateError(f"ne répond pas ({exc})") from exc
 

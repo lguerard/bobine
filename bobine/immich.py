@@ -127,6 +127,11 @@ def face_image(key: str, face: str, asset: str, room=1.6, size=320, alone=False)
                      and f["boundingBoxY1"] * sy < bottom and f["boundingBoxY2"] * sy > top for f in boxes):
         return None
     crop = img.crop((left, top, right, bottom))
+    if alone:      # visage au bord de la photo : Frigate échoue s'il touche le bord de l'image
+        room_left, room_top = max(0, int(side / 2 - cx)), max(0, int(side / 2 - cy))
+        canvas = Image.new("RGB", (max(int(side), crop.width), max(int(side), crop.height)), (128, 128, 128))
+        canvas.paste(crop, (room_left, room_top))
+        crop = canvas
     crop.thumbnail((size, size))
     out = io.BytesIO()
     crop.save(out, "JPEG", quality=92 if alone else 85)

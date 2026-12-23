@@ -23,7 +23,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import numpy as np
 
 from bobine import frigate, immich
-from bobine.frigate import TRAIN, FrigateError, Look, NoFace, key
+from bobine.frigate import TRAIN, Failed, FrigateError, Look, NoFace, key
 from bobine.learn import NEAREST
 from bobine.strays import Stray, spread
 
@@ -113,6 +113,7 @@ class Link:
         self.library: Dict[str, List[str]] = {}
         self.looks: Dict[str, Look] = {}
         self.shas: Dict[str, str] = {}
+        self.failed: List[Tuple[str, str]] = []        # (personne, visage) sans envoi réussi depuis
         self.examples: Dict[str, np.ndarray] = {}      # clé -> empreintes d'Immich
         self.questions: List[Question] = []
         self.again = True
@@ -336,6 +337,7 @@ class Link:
         with immich.connect() as db:
             model = immich.face_model(db)
             info = immich.photo_info(db, [f.id for t in todo for f in t[2]] + [u for t in todo for u in t[3]])
+        self.failed = []
         for k, need, faces, used in todo:
             count = 0
             for face in choose(faces, info, vectors, used, need)[:4 * need]:
@@ -348,6 +350,11 @@ class Link:
                 with self.lock:
                     s = "s" if count > 1 else ""
                     self.say(f"{count} photo{s} de {self.shown(k)} envoyée{s}")
+            if len({who for who, _ in self.failed}) >= 3:
+                break                          # chez trois personnes de suite : ce n'est plus la photo
+        if len(self.failed) >= 3:
+            raise FrigateError("il n'arrive plus à lire les visages. Redémarre-le (docker restart frigate), "
+                               "je reprendrai ensuite")
 
     def send_one(self, k: str, face: immich.Face, vector: np.ndarray, model: str) -> bool:
         try:
@@ -366,6 +373,13 @@ class Link:
                 file = frigate.register(folder, raw) if raw else ""
             except NoFace:
                 file = ""
+            except Failed as exc:
+                self.failed.append((k, face.id))
+                self.account.log(f"Frigate n'a pas pu lire une photo de {folder} ({exc})")
+                return False
+            if file:                           # Frigate va bien : c'étaient les photos d'avant
+                self.data["refused"] += [f for _, f in self.failed]
+                self.failed = []
             if not file:
                 self.data["refused"].append(face.id)
                 return False
