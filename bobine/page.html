@@ -208,6 +208,7 @@ function draw() {
   $("cameras").hidden = !cam; $("sorting").hidden = cam;
   $("lead").textContent = !data.ready ? (data.error ? "" : "Je compare les visages, un instant…")
     : cam ? (!f.on ? "Tes corrections ne vont pas encore dans Frigate." : f.left ? plural(f.left, "visage à vérifier", "visages à vérifier") + "."
+      : f.error ? "La mise à jour de Frigate s'est arrêtée, je réessaierai."
       : f.working ? "Je mets Frigate à jour…" : "Rien à vérifier. Les prochains visages apparaîtront ici.")
     : wrong ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
       : data.working ? "Je cherche la suite…" : "Aucun visage ne semble mal rangé.")
