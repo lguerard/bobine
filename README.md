@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="bobine/logo.png" alt="Bobine" width="124">
+</p>
+
 # Bobine
 
 Range dans [Immich](https://immich.app) les visages restés sans nom, corrige
