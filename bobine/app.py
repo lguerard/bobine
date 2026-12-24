@@ -46,6 +46,8 @@ KEEP_UNDO = 1000
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 
 PAGE = Path(__file__).with_name("page.html")
+LOGO = Path(__file__).with_name("logo.png")
+FAVICON = Path(__file__).with_name("favicon.png")
 _accounts: Dict[str, "Account"] = {}
 _login_lock = threading.Lock()
 _wake = threading.Event()
@@ -803,6 +805,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, PAGE.read_bytes().replace(b"{{version}}", VERSION.encode()), "text/html; charset=utf-8")
         if path == "/health":
             return self.reply(200, {"version": VERSION})
+        if path == "/logo.png":
+            return self.reply(200, LOGO.read_bytes(), "image/png",
+                              Cache_Control="public, max-age=86400")
+        if path in ("/favicon.png", "/favicon.ico"):
+            return self.reply(200, FAVICON.read_bytes(), "image/png",
+                              Cache_Control="public, max-age=86400")
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
