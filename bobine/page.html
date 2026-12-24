@@ -3,250 +3,2100 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Bobine range dans Immich les visages sans nom, corrige les mal rangés et apprend de tes réponses.">
 <meta name="color-scheme" content="light dark">
-<title>Bobine</title>
+<link rel="icon" href="/favicon.png" type="image/png">
+<title>Bobine — Visages Immich</title>
 <style>
-:root{--bg:#f3f4f7;--card:#fff;--ink:#1b2030;--soft:#5b6377;--line:#d8dce6;--acc:#3a4fb8;--on:#fff;--warn:#a03a20}
-@media (prefers-color-scheme:dark){:root{--bg:#12141b;--card:#1b1e28;--ink:#e8eaf2;--soft:#9aa2b6;--line:#303546;--acc:#9fb0ff;--on:#141a35;--warn:#f2a48b}}
-*{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
-main{max-width:600px;margin:auto;padding:20px 16px 96px}
-h1{font-size:26px;margin:0 0 4px}h2{font-size:21px;margin:0 0 12px}h3{font-size:18px;margin:32px 0 10px}
-p{margin:0 0 14px}.soft,small{color:var(--soft)}small{font-size:14px}.err{color:var(--warn)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
-.faces{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:4px 0 14px}
-.faces img,.mini img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--line)}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.names{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-button,input{font:inherit;color:inherit}
-.b{min-height:46px;padding:8px 16px;border-radius:23px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
-.b.main{background:var(--acc);border-color:var(--acc);color:var(--on)}.b.big{min-height:56px;border-radius:28px;font-size:18px;font-weight:600}
-.b.quiet{border-color:transparent;background:none;color:var(--soft)}.b:disabled{opacity:.5}
-:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-input:not([type=checkbox]){width:100%;min-height:46px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg);margin-bottom:10px}
-form.add{display:flex;gap:8px;margin-top:12px}form.add input{margin:0;min-width:0}
-progress{display:block;width:100%;height:10px;margin:8px 0;accent-color:var(--acc)}
-label.sw{display:flex;gap:10px;align-items:center;min-height:44px}label.sw input{width:22px;height:22px;accent-color:var(--acc)}
-#mode{display:block}
-#tabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin-bottom:14px}#tabs .b{padding:8px 6px}
-#tabs [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-small a{color:inherit;display:inline-block;padding:12px 0}
-.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.row:first-child{border-top:0}
-.row>div:nth-child(2){flex:1;min-width:0}.mini{display:flex;gap:4px;flex:none}.mini img{width:44px}
-#toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:568px;margin:auto;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-#toast button{background:none;border:0;text-decoration:underline;min-height:40px;cursor:pointer}
+:root {
+  --bg: #f5f0e6;
+  --bg-glow: #efe7d8;
+  --card: #fffdf9;
+  --card-alt: #f9f4eb;
+  --track: #eae2d3;
+  --line: #dfd5c4;
+  --line-strong: #cec1ac;
+  --ink: #1e1a17;
+  --soft: #6e655c;
+  --muted: #8a8076;
+  --acc: #d94e34;
+  --acc-hover: #c04029;
+  --acc-soft: rgba(217, 78, 52, 0.11);
+  --on-acc: #fffdf9;
+  --ok: #257a52;
+  --ok-hover: #1e6644;
+  --ok-soft: rgba(37, 122, 82, 0.12);
+  --on-ok: #fffdf9;
+  --gold: #c97f14;
+  --gold-soft: rgba(201, 127, 20, 0.14);
+  --warn: #b33822;
+  --warn-soft: rgba(179, 56, 34, 0.1);
+  --shadow-sm: 0 1px 2px rgba(30, 26, 23, 0.05), 0 1px 1px rgba(30, 26, 23, 0.03);
+  --shadow-md: 0 10px 28px -8px rgba(45, 34, 24, 0.11), 0 2px 6px rgba(45, 34, 24, 0.05);
+  --shadow-lg: 0 24px 60px -16px rgba(30, 22, 16, 0.28), 0 4px 14px rgba(30, 22, 16, 0.12);
+  --radius-xl: 22px;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-pill: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131110;
+    --bg-glow: #1b1715;
+    --card: #1d1a18;
+    --card-alt: #24201d;
+    --track: #2a2521;
+    --line: #342d28;
+    --line-strong: #463d36;
+    --ink: #f3ede4;
+    --soft: #afa498;
+    --muted: #8a7f74;
+    --acc: #f0684b;
+    --acc-hover: #f47c62;
+    --acc-soft: rgba(240, 104, 75, 0.16);
+    --on-acc: #1b1210;
+    --ok: #5bc48f;
+    --ok-hover: #71d09f;
+    --ok-soft: rgba(91, 196, 143, 0.16);
+    --on-ok: #0d1f16;
+    --gold: #efb04a;
+    --gold-soft: rgba(239, 176, 74, 0.16);
+    --warn: #f48b76;
+    --warn-soft: rgba(244, 139, 118, 0.14);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 14px 36px -10px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --shadow-lg: 0 28px 70px -16px rgba(0, 0, 0, 0.72), 0 4px 16px rgba(0, 0, 0, 0.45);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #131110;
+  --bg-glow: #1b1715;
+  --card: #1d1a18;
+  --card-alt: #24201d;
+  --track: #2a2521;
+  --line: #342d28;
+  --line-strong: #463d36;
+  --ink: #f3ede4;
+  --soft: #afa498;
+  --muted: #8a7f74;
+  --acc: #f0684b;
+  --acc-hover: #f47c62;
+  --acc-soft: rgba(240, 104, 75, 0.16);
+  --on-acc: #1b1210;
+  --ok: #5bc48f;
+  --ok-hover: #71d09f;
+  --ok-soft: rgba(91, 196, 143, 0.16);
+  --on-ok: #0d1f16;
+  --gold: #efb04a;
+  --gold-soft: rgba(239, 176, 74, 0.16);
+  --warn: #f48b76;
+  --warn-soft: rgba(244, 139, 118, 0.14);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 14px 36px -10px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 28px 70px -16px rgba(0, 0, 0, 0.72), 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(960px 480px at 50% -140px, var(--bg-glow) 0%, transparent 72%), var(--bg);
+  color: var(--ink);
+  font: 15.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+button, input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.wrap {
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 20px 18px 104px;
+}
+
+/* Header */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.brand-mark {
+  display: block;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 10px;
+  filter: drop-shadow(0 3px 8px rgba(30, 22, 16, 0.18));
+  transform-origin: 50% 50%;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.brand:hover .brand-mark {
+  transform: rotate(-6deg) scale(1.07);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 760;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--gold-soft);
+  color: var(--gold);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulseDot 1.3s ease-in-out infinite;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--soft);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.icon-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.icon-btn:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.theme-icon-sun { display: none; }
+:root[data-theme="dark"] .theme-icon-moon { display: none; }
+:root[data-theme="dark"] .theme-icon-sun { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-icon-moon { display: none; }
+  :root:not([data-theme="light"]) .theme-icon-sun { display: block; }
+}
+
+/* App icon subtle animation while analyzing */
+body.is-working .brand-mark,
+body.is-working .state-mascot {
+  animation: iconBob 1.9s ease-in-out infinite;
+}
+
+@keyframes iconBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2.5px) rotate(-3deg); }
+}
+
+@keyframes pulseDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.68); opacity: 0.45; }
+}
+
+@keyframes cardEnter {
+  from { opacity: 0; transform: translateY(8px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes toastDrain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Error Alert */
+.alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 15px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  color: var(--warn);
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.alert svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Cards */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-md);
+}
+
+.card-subtle {
+  box-shadow: var(--shadow-sm);
+}
+
+/* Login view */
+.login-shell {
+  max-width: 410px;
+  margin: 28px auto 20px;
+}
+
+.login-card {
+  padding: 32px 26px 26px;
+  text-align: center;
+  animation: cardEnter 0.28s ease-out;
+}
+
+.login-mascot {
+  display: block;
+  width: 92px;
+  height: 92px;
+  margin: 0 auto 16px;
+  border-radius: 21px;
+  filter: drop-shadow(0 10px 22px rgba(30, 22, 16, 0.22));
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.login-mascot:hover {
+  transform: rotate(4deg) scale(1.05);
+}
+
+.login-title {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 760;
+  letter-spacing: -0.03em;
+}
+
+.login-sub {
+  margin: 0 0 22px;
+  color: var(--soft);
+  font-size: 15px;
+}
+
+.login-form {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--soft);
+}
+
+input[type="email"],
+input[type="password"],
+input[type="text"],
+input:not([type]) {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+  color: var(--ink);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:not([type="checkbox"]):focus {
+  border-color: var(--acc);
+  background: var(--card);
+  box-shadow: 0 0 0 3px var(--acc-soft);
+  outline: none;
+}
+
+.privacy-note {
+  margin: 18px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.8px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.privacy-note svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* Segmented Tabs */
+.tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 5px;
+  padding: 5px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  border: 1px solid var(--line);
+}
+
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--soft);
+  font-weight: 620;
+  font-size: 14.5px;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.tab-btn:hover:not([aria-pressed="true"]):not(:disabled) {
+  color: var(--ink);
+}
+
+.tab-btn[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.tab-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab-btn[aria-pressed="true"] .count-pill {
+  background: var(--acc);
+  color: var(--on-acc);
+}
+
+.lead {
+  margin: 0 4px 14px;
+  color: var(--soft);
+  font-size: 14.5px;
+}
+
+/* Question Card */
+.question-card {
+  padding: 22px;
+  animation: cardEnter 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.q-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.q-head h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 760;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.q-name {
+  color: var(--acc);
+}
+
+.meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 12.8px;
+  font-weight: 600;
+}
+
+.pane-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.suspect-block {
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+
+.faces-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.faces-grid.two-by-two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.face-btn {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--track);
+  overflow: hidden;
+  cursor: zoom-in;
+  position: relative;
+  aspect-ratio: 1;
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.face-btn:hover {
+  transform: scale(1.03);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+  z-index: 1;
+}
+
+.face-btn:active {
+  transform: scale(0.98);
+}
+
+.face-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Side-by-side comparison */
+.compare-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+
+.compare-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: var(--radius-lg);
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.compare-pane .faces-grid {
+  flex: 1;
+}
+
+.compare-bridge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.compare-bridge span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.pane-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 112px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+  padding: 10px;
+}
+
+/* Buttons */
+.b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14.5px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.b:hover:not(:disabled) {
+  background: var(--card-alt);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.b:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.b:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+  box-shadow: none;
+}
+
+.b.main {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--on-acc);
+  box-shadow: 0 2px 6px rgba(217, 78, 52, 0.25);
+}
+
+.b.main:hover:not(:disabled) {
+  background: var(--acc-hover);
+  border-color: var(--acc-hover);
+}
+
+.b.confirm {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--on-ok);
+  box-shadow: 0 2px 6px rgba(37, 122, 82, 0.22);
+}
+
+.b.confirm:hover:not(:disabled) {
+  background: var(--ok-hover);
+  border-color: var(--ok-hover);
+}
+
+.b.big {
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  font-size: 16px;
+  font-weight: 680;
+}
+
+.b.chip {
+  min-height: 36px;
+  padding: 6px 13px;
+  font-size: 13.5px;
+  font-weight: 560;
+  border-color: var(--line);
+  background: var(--card-alt);
+}
+
+.b.chip:hover:not(:disabled) {
+  background: var(--track);
+  border-color: var(--line-strong);
+}
+
+.b.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--soft);
+  box-shadow: none;
+}
+
+.b.quiet:hover:not(:disabled) {
+  background: var(--card-alt);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.b.sm {
+  min-height: 34px;
+  padding: 4px 12px;
+  font-size: 13px;
+  border-color: var(--line);
+}
+
+.decision-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid currentColor;
+  font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  opacity: 0.62;
+}
+
+.secondary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.chips-label {
+  width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.add-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.add-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-form .b {
+  flex: none;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: var(--radius-md);
+}
+
+/* Empty / Working state */
+.state-card {
+  text-align: center;
+  padding: 36px 24px;
+}
+
+.state-card .state-mascot {
+  display: block;
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 14px;
+  border-radius: 19px;
+  filter: drop-shadow(0 8px 18px rgba(30, 22, 16, 0.2));
+}
+
+.state-card h2 {
+  margin: 0 0 6px;
+  font-size: 21px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+}
+
+.state-card p {
+  margin: 0 auto;
+  max-width: 380px;
+  color: var(--soft);
+  font-size: 14.5px;
+}
+
+/* Autopilot & Learning card */
+.auto-card {
+  padding: 18px 20px;
+}
+
+.auto-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.auto-text {
+  min-width: 0;
+}
+
+.auto-text strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.auto-sub {
+  display: block;
+  color: var(--soft);
+  font-size: 13.5px;
+  margin-top: 2px;
+}
+
+/* Tactile toggle switch */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  cursor: pointer;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-track {
+  position: relative;
+  width: 50px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  transition: background 0.2s ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fffdf9;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  transition: transform 0.2s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.switch input:checked + .switch-track {
+  background: var(--ok);
+}
+
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(22px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 2.5px solid var(--acc);
+  outline-offset: 2px;
+}
+
+.progress-wrap {
+  margin-top: 14px;
+}
+
+.progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--soft);
+  margin-bottom: 6px;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--gold), var(--acc));
+  transition: width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.stats-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.stat {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+}
+
+.stat-value {
+  display: block;
+  font-size: 20px;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.stat-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--soft);
+  margin-top: 2px;
+}
+
+/* History Lists */
+.history-section {
+  margin-top: 26px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 4px 10px;
+}
+
+.section-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+}
+
+.list-card {
+  padding: 4px 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.mini-stack {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 58px;
+}
+
+.mini-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid var(--card);
+  border-radius: 10px;
+  background: var(--track);
+  overflow: hidden;
+  cursor: zoom-in;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.14s ease;
+}
+
+.mini-btn + .mini-btn {
+  margin-left: -14px;
+}
+
+.mini-btn:hover {
+  transform: scale(1.08);
+  z-index: 2;
+}
+
+.mini-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 660;
+  font-size: 14.5px;
+  line-height: 1.3;
+}
+
+.row-date {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.acc { background: var(--acc-soft); color: var(--acc); }
+.tag.gold { background: var(--gold-soft); color: var(--gold); }
+.tag.neutral { background: var(--track); color: var(--soft); }
+
+.expand-wrap {
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+/* Footer */
+.footer {
+  margin-top: 28px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.footer a {
+  color: inherit;
+  text-decoration: none;
+  padding: 8px 10px;
+  border-radius: var(--radius-pill);
+  transition: color 0.15s ease;
+}
+
+.footer a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 18px;
+  max-width: 520px;
+  margin: 0 auto;
+  background: var(--ink);
+  color: var(--bg);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  z-index: 50;
+  animation: toastIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.toast-msg {
+  font-size: 14.5px;
+  font-weight: 560;
+}
+
+.toast-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font-weight: 660;
+  font-size: 13.5px;
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toast-undo:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.toast-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--acc);
+  transform-origin: left center;
+}
+
+.toast.is-running .toast-bar {
+  animation: toastDrain 7s linear forwards;
+}
+
+/* Dialogs (Lightbox & Keyboard help) */
+dialog {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  color: var(--ink);
+  padding: 0;
+  max-width: min(92vw, 440px);
+  width: 100%;
+  box-shadow: var(--shadow-lg);
+}
+
+dialog::backdrop {
+  background: rgba(16, 12, 10, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.modal-inner {
+  padding: 18px;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.modal-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 720;
+}
+
+.lightbox-img {
+  display: block;
+  width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--track);
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.shortcut-keys kbd {
+  opacity: 1;
+  background: var(--card);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  min-width: 24px;
+  height: 23px;
+  font-size: 11.5px;
+}
+
+/* Frigate link panel */
+.cam-link-head {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-bottom: 6px;
+}
+
+.cam-link-copy {
+  margin: 0 0 14px;
+  color: var(--soft);
+  font-size: 14.5px;
+  line-height: 1.48;
+}
+
+.cam-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.log-row .row-title {
+  font-weight: 560;
+}
+
+.q-sub {
+  margin: -8px 0 14px;
+  color: var(--soft);
+  font-size: 13.5px;
+}
+
+/* Responsive */
+@media (max-width: 580px) {
+  .wrap { padding: 14px 12px 96px; }
+  .card, .question-card { padding: 16px; border-radius: 18px; }
+  .tab-btn { padding: 6px 8px; gap: 5px; font-size: 13.5px; }
+  .tab-btn .count-pill { min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
+  .q-head h2 { font-size: 21px; }
+  .compare-grid { grid-template-columns: 1fr; gap: 10px; }
+  .compare-bridge { display: none; }
+  .compare-pane .faces-grid.two-by-two { grid-template-columns: repeat(4, 1fr); }
+  .decision-row { grid-template-columns: 1fr 1fr; }
+  .decision-row .b.big { font-size: 15px; min-height: 50px; padding: 8px 12px; }
+  kbd.hint { display: none; }
+  .stats-grid.three { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .stat { padding: 8px 9px; }
+  .stat-value { font-size: 18px; }
+  .live-pill { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 </style>
 </head>
 <body>
-<main>
-  <h1>Bobine</h1>
-  <p id="error" class="err" role="alert"></p>
-  <section id="login" hidden>
-    <p class="soft">Connecte-toi avec ton compte Immich.</p>
-    <form class="card">
-      <label>Adresse e-mail<input name="email" type="email" autocomplete="username" required></label>
-      <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="b main">Se connecter</button>
-    </form>
-  </section>
-  <section id="app" hidden>
-    <div id="tabs"><button class="b" id="tabStrays"></button><button class="b" id="tabGroups"></button><button class="b" id="tabCameras"></button></div>
-    <p class="soft" id="lead"></p>
-    <div id="question"></div>
-    <div id="cameras" hidden>
-      <div id="camLink" class="card"></div>
-      <div id="camRecentBox"><h3>Tes dernières réponses</h3><div id="camRecent" class="card"></div></div>
-      <div id="camLogBox"><h3>Derniers changements</h3><div id="camLog" class="card"></div></div>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-mark" src="/logo.png" alt="" width="42" height="42">
+      <h1>Bobine</h1>
+      <span id="liveBadge" class="live-pill" hidden><span class="live-dot" aria-hidden="true"></span>Analyse…</span>
     </div>
-    <div id="sorting"><div class="card">
-      <strong id="mode"></strong>
-      <progress id="bar" max="1" value="0"></progress>
-      <small id="learned"></small>
-      <label class="sw"><input type="checkbox" id="auto">Ranger seul les cas sûrs</label>
+    <div class="top-actions">
+      <button type="button" id="helpBtn" class="icon-btn" title="Raccourcis clavier (?)" aria-label="Raccourcis clavier" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="20" height="14" rx="3"/>
+          <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>
+        </svg>
+      </button>
+      <button type="button" id="themeBtn" class="icon-btn" title="Changer de thème" aria-label="Changer de thème">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
     </div>
-    <div id="autoBox"><h3>Rangés automatiquement</h3><div id="autos" class="card"></div></div>
-    <div id="recentBox"><h3>Tes dernières réponses</h3><div id="recent" class="card"></div></div></div>
-  </section>
-  <p><small><a href="https://github.com/lguerard/bobine/releases" target="_blank" rel="noopener">Bobine {{version}}</a></small></p>
-</main>
-<div id="toast" role="status" hidden><span></span><button>Annuler</button></div>
+  </header>
+
+  <main>
+    <div id="errorBox" class="alert" role="alert" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+      </svg>
+      <span id="error"></span>
+    </div>
+
+    <section id="login" class="login-shell" hidden>
+      <div class="card login-card">
+        <img class="login-mascot" src="/logo.png" alt="Bobine" width="92" height="92">
+        <h2 class="login-title">Bonne bobine !</h2>
+        <p class="login-sub">Connecte-toi avec ton compte Immich pour trier les visages.</p>
+        <form class="login-form">
+          <div class="field">
+            <label for="loginEmail">Adresse e-mail</label>
+            <input id="loginEmail" name="email" type="email" autocomplete="username" placeholder="toi@exemple.fr" required>
+          </div>
+          <div class="field">
+            <label for="loginPassword">Mot de passe</label>
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <button type="submit" class="b main big">Se connecter</button>
+        </form>
+        <p class="privacy-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span>Clé API limitée aux visages et personnes. Mot de passe non conservé.</span>
+        </p>
+      </div>
+    </section>
+
+    <section id="app" hidden>
+      <nav id="tabs" class="tabs" aria-label="Catégories">
+        <button type="button" class="tab-btn" id="tabStrays"></button>
+        <button type="button" class="tab-btn" id="tabGroups"></button>
+        <button type="button" class="tab-btn" id="tabCameras" hidden></button>
+      </nav>
+      <p id="lead" class="lead"></p>
+      <div id="question"></div>
+
+      <div id="cameras" hidden>
+        <section id="camLink" class="card card-subtle auto-card" aria-label="Lien Frigate"></section>
+        <section id="camRecentBox" class="history-section" hidden>
+          <div class="section-head">
+            <h3>Tes dernières réponses <span id="camRecentCount" class="count-pill"></span></h3>
+          </div>
+          <div id="camRecent" class="card card-subtle list-card"></div>
+        </section>
+        <section id="camLogBox" class="history-section" hidden>
+          <div class="section-head">
+            <h3>Derniers changements <span id="camLogCount" class="count-pill"></span></h3>
+          </div>
+          <div id="camLog" class="card card-subtle list-card"></div>
+        </section>
+      </div>
+
+      <div id="sorting">
+        <section class="card card-subtle auto-card" aria-label="Rangement automatique">
+          <div class="auto-top">
+            <div class="auto-text">
+              <strong id="mode"></strong>
+              <span id="learned" class="auto-sub"></span>
+            </div>
+            <label class="switch" title="Ranger seul les cas sûrs">
+              <input type="checkbox" id="auto" aria-label="Ranger seul les cas sûrs">
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+            </label>
+          </div>
+          <div id="barWrap" class="progress-wrap" hidden>
+            <div class="progress-meta">
+              <span>Apprentissage en cours</span>
+              <span id="barText"></span>
+            </div>
+            <div class="progress-bar" role="progressbar" id="barRole" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0">
+              <div class="progress-fill" id="barFill"></div>
+            </div>
+          </div>
+          <div id="statsGrid" class="stats-grid"></div>
+        </section>
+
+        <section id="autoBox" class="history-section" hidden>
+          <div class="section-head">
+            <h3>Rangés automatiquement <span id="autoCount" class="count-pill"></span></h3>
+          </div>
+          <div class="card card-subtle list-card">
+            <div id="autos"></div>
+            <div id="autoMoreWrap" class="expand-wrap" hidden>
+              <button type="button" id="autoMoreBtn" class="b sm quiet"></button>
+            </div>
+          </div>
+        </section>
+
+        <section id="recentBox" class="history-section" hidden>
+          <div class="section-head">
+            <h3>Tes dernières réponses <span id="recentCount" class="count-pill"></span></h3>
+          </div>
+          <div id="recent" class="card card-subtle list-card"></div>
+        </section>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <a href="https://github.com/lguerard/bobine/releases" target="_blank" rel="noopener">Bobine {{version}}</a>
+    </footer>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden>
+  <span id="toastMsg" class="toast-msg"></span>
+  <button type="button" id="toastUndo" class="toast-undo">Annuler</button>
+  <div class="toast-bar" aria-hidden="true"></div>
+</div>
+
+<dialog id="lightbox" aria-label="Aperçu du visage">
+  <div class="modal-inner">
+    <div class="modal-head">
+      <h3 id="lightboxTitle">Aperçu</h3>
+      <button type="button" id="lightboxClose" class="icon-btn" aria-label="Fermer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <img id="lightboxImg" class="lightbox-img" alt="">
+  </div>
+</dialog>
+
+<dialog id="helpModal" aria-label="Raccourcis clavier">
+  <div class="modal-inner">
+    <div class="modal-head">
+      <h3>Raccourcis clavier</h3>
+      <button type="button" id="helpClose" class="icon-btn" aria-label="Fermer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <ul class="shortcut-list">
+      <li><span>Choix de droite / Oui</span><span class="shortcut-keys"><kbd>O</kbd><kbd>→</kbd></span></li>
+      <li><span>Choix de gauche / Non</span><span class="shortcut-keys"><kbd>N</kbd><kbd>←</kbd></span></li>
+      <li><span>Inconnu</span><span class="shortcut-keys"><kbd>I</kbd></span></li>
+      <li><span>Plus tard</span><span class="shortcut-keys"><kbd>P</kbd></span></li>
+      <li><span>Annuler la dernière action</span><span class="shortcut-keys"><kbd>Z</kbd></span></li>
+      <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd></span></li>
+      <li><span>Afficher cette aide</span><span class="shortcut-keys"><kbd>?</kbd></span></li>
+      <li><span>Fermer une fenêtre</span><span class="shortcut-keys"><kbd>Échap</kbd></span></li>
+    </ul>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 let data = null, tab = "", shown = "", toastTimer = 0, pollTimer = 0;
+let autoExpanded = false, lastUndoId = null, lastUndoPath = "/api/undo", busy = false;
+
 function el(tag, props = {}, ...kids) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...kids);
   return node;
 }
+
+function setTheme(next) {
+  if (next === "light" || next === "dark") {
+    document.documentElement.setAttribute("data-theme", next);
+    try { localStorage.setItem("bobine-theme", next); } catch (_) {}
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+    try { localStorage.removeItem("bobine-theme"); } catch (_) {}
+  }
+}
+
+(function initTheme() {
+  try {
+    const saved = localStorage.getItem("bobine-theme");
+    if (saved === "light" || saved === "dark") setTheme(saved);
+  } catch (_) {}
+})();
+
+function isDarkNow() {
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr) return attr === "dark";
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+$("themeBtn").addEventListener("click", () => setTheme(isDarkNow() ? "light" : "dark"));
+
+function mascotIcon(className) {
+  return el("img", {className, src: "/logo.png", alt: "", width: 84, height: 84});
+}
+
+function showError(msg) {
+  $("error").textContent = msg || "";
+  $("errorBox").hidden = !msg;
+}
+
+const fail = (e) => {
+  showError(e instanceof TypeError ? "Le serveur ne répond pas." : (e && e.message) || "Erreur.");
+};
+
+const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
+
 async function call(path, body) {
-  const r = await fetch(path, body && {method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "application/json"}});
+  const r = await fetch(path, body ? {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: {"Content-Type": "application/json"}
+  } : undefined);
   const out = await r.json().catch(() => ({error: "Réponse illisible."}));
-  if (r.status === 401) { $("login").hidden = false; $("app").hidden = true; }
+  if (r.status === 401) {
+    $("login").hidden = false;
+    $("app").hidden = true;
+    $("helpBtn").hidden = true;
+    document.body.classList.remove("is-working");
+    $("liveBadge").hidden = true;
+  }
   if (!r.ok) throw new Error(out.error || "Erreur " + r.status);
   return out;
 }
-const fail = (e) => { $("error").textContent = e instanceof TypeError ? "Le serveur ne répond pas." : e.message; };
-const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
-const img = (id, alt) => el("img", {src: id[0] === "/" ? id : "/face/" + id, alt, loading: "lazy"});
+
+const faceSrc = (id) => (id && id[0] === "/") ? id : "/face/" + id;
+const formatTime = (at) => new Date(at * 1000).toLocaleString("fr-FR", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
+});
+
+function openLightbox(id, caption) {
+  const dlg = $("lightbox");
+  $("lightboxImg").src = faceSrc(id);
+  $("lightboxImg").alt = caption || "Visage";
+  $("lightboxTitle").textContent = caption || "Aperçu du visage";
+  if (typeof dlg.showModal === "function") dlg.showModal();
+}
+
+$("lightboxClose").addEventListener("click", () => $("lightbox").close());
+$("lightbox").addEventListener("click", (e) => { if (e.target === $("lightbox")) $("lightbox").close(); });
+$("helpBtn").addEventListener("click", () => $("helpModal").showModal());
+$("helpClose").addEventListener("click", () => $("helpModal").close());
+$("helpModal").addEventListener("click", (e) => { if (e.target === $("helpModal")) $("helpModal").close(); });
+
+function faceButton(id, alt, cls) {
+  const img = el("img", {src: faceSrc(id), alt, loading: "lazy"});
+  const btn = el("button", {type: "button", className: cls || "face-btn", title: "Agrandir"}, img);
+  btn.setAttribute("aria-label", alt + " — agrandir");
+  btn.addEventListener("click", () => openLightbox(id, alt));
+  return btn;
+}
+
+function faceGrid(faces, alt, twoByTwo) {
+  return el("div", {className: "faces-grid" + (twoByTwo ? " two-by-two" : "")},
+    ...faces.map((f) => faceButton(f, alt)));
+}
+
 function toast(text, id, path) {
   clearTimeout(toastTimer);
-  $("toast").hidden = false;
-  $("toast").firstElementChild.textContent = text;
-  const b = $("toast").lastElementChild;
-  b.hidden = !id;
-  b.onclick = () => act(path.includes("frigate") ? "/api/frigate/undo" : "/api/undo", {id});
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 7000);
+  const box = $("toast");
+  box.classList.remove("is-running");
+  $("toastMsg").textContent = text;
+  const undoBtn = $("toastUndo");
+  undoBtn.hidden = !id;
+  lastUndoId = id || null;
+  lastUndoPath = (path && path.includes("frigate")) ? "/api/frigate/undo" : "/api/undo";
+  undoBtn.textContent = "Annuler (Z)";
+  undoBtn.onclick = id ? () => { box.hidden = true; act(lastUndoPath, {id}); } : null;
+  box.hidden = false;
+  void box.offsetWidth;
+  box.classList.add("is-running");
+  toastTimer = setTimeout(() => { box.hidden = true; box.classList.remove("is-running"); }, 7000);
 }
+
 async function act(path, body) {
+  busy = true;
   document.querySelectorAll("#app button").forEach((b) => { b.disabled = true; });
-  $("error").textContent = "";
+  showError("");
   let error = null;
-  try { const r = await call(path, body); if (r.said) toast(r.said, r.undo, path); } catch (e) { error = e; }
+  try {
+    const r = await call(path, body);
+    if (r.said) toast(r.said, r.undo, path);
+  } catch (e) {
+    error = e;
+  }
   shown = "";
   await load().catch((e) => { error = error || e; });
-  document.querySelectorAll("#tabs button").forEach((b) => { b.disabled = false; });
-  if (error) { fail(error); scrollTo(0, 0); }
+  busy = false;
+  document.querySelectorAll("#app button").forEach((b) => { b.disabled = false; });
+  if (error) {
+    fail(error);
+    window.scrollTo({top: 0, behavior: "smooth"});
+  }
 }
-const strip = (title, faces, name) => faces.length ? [el("small", {textContent: title}),
-  el("div", {className: "faces"}, ...faces.map((f) => img(f, name)))] : [];
-const big = (textContent, onclick, main) => el("button", {className: "b big" + (main ? " main" : ""), textContent, onclick});
-function others(box, send, open, quick, pass = "Je ne sais pas") {
-  const input = el("input", {placeholder: "Prénom", maxLength: 80, required: true, autocomplete: "off"});
+
+function kbdHint(ch) {
+  return el("kbd", {className: "hint", textContent: ch});
+}
+
+function makeDecisionButton(labelText, onclick, variant, keyChar) {
+  const kids = [document.createTextNode(labelText)];
+  if (keyChar) kids.push(kbdHint(keyChar));
+  const btn = el("button", {type: "button", className: "b big" + (variant ? " " + variant : "")}, ...kids);
+  btn.addEventListener("click", onclick);
+  return btn;
+}
+
+function addSecondary(box, send, open, quick, passLabel = "Plus tard") {
+  const input = el("input", {type: "text", placeholder: "Prénom…", maxLength: 80, required: true, autocomplete: "off"});
   input.setAttribute("aria-label", "Prénom");
   input.setAttribute("list", "known");
-  const add = el("form", {className: "add", hidden: !open}, input,
-    el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n}))),
-    el("button", {className: "b main", textContent: "OK"}));
-  add.onsubmit = (e) => { e.preventDefault(); send("other", input.value); };
-  const names = el("div", {className: "names"},
-    ...quick.map((n) => el("button", {className: "b", textContent: n, onclick: () => send("other", n)})));
-  if (!open) names.append(el("button", {className: "b", textContent: "C'est quelqu'un d'autre…", onclick: () => { add.hidden = false; input.focus(); }}));
-  if (pass !== "Passer") names.append(el("button", {className: "b", textContent: "Inconnu", onclick: () => send("unknown")}));
-  names.append(el("button", {className: "b quiet", textContent: pass, onclick: () => send("later")}));
-  box.append(names, add);
+  const okBtn = el("button", {type: "submit", className: "b main", textContent: "Valider"});
+  const datalist = el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n})));
+  const form = el("form", {className: "add-form", hidden: !open}, input, datalist, okBtn);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (input.value.trim()) send("other", input.value);
+  });
+
+  if (quick.length) {
+    const quickWrap = el("div", {className: "secondary-bar"},
+      el("span", {className: "chips-label", textContent: "Personnes déjà nommées"}),
+      ...quick.map((n) => {
+        const chip = el("button", {type: "button", className: "b chip", textContent: n});
+        chip.addEventListener("click", () => send("other", n));
+        return chip;
+      }));
+    box.append(quickWrap, form);
+  } else {
+    box.append(form);
+  }
+
+  const bar = el("div", {className: "secondary-bar"});
+  if (!open) {
+    const otherBtn = el("button", {type: "button", className: "b chip", textContent: "Quelqu'un d'autre…"});
+    otherBtn.addEventListener("click", () => {
+      form.hidden = false;
+      input.focus();
+    });
+    bar.append(otherBtn);
+  }
+  if (passLabel !== "Passer") {
+    const unknownBtn = el("button", {type: "button", className: "b chip"}, document.createTextNode("Inconnu"), kbdHint("I"));
+    unknownBtn.dataset.key = "unknown";
+    unknownBtn.addEventListener("click", () => send("unknown"));
+    bar.append(unknownBtn);
+  }
+  const laterBtn = el("button", {type: "button", className: "b quiet"}, document.createTextNode(passLabel), kbdHint("P"));
+  laterBtn.dataset.key = "later";
+  laterBtn.addEventListener("click", () => send("later"));
+  bar.append(laterBtn);
+  box.append(bar);
   return box;
 }
+
+function questionHeading(parts, pillText) {
+  const h2 = el("h2", {}, ...parts.map((p) => typeof p === "string" ? document.createTextNode(p) : el("span", {className: "q-name", textContent: p.name})));
+  return el("div", {className: "q-head"}, h2, el("span", {className: "meta-pill", textContent: pillText}));
+}
+
+function comparePane(labelText, faces, alt, footerNode) {
+  const content = faces.length
+    ? faceGrid(faces, alt, true)
+    : el("div", {className: "pane-empty", textContent: "Aucun autre exemple disponible"});
+  const pane = el("div", {className: "compare-pane"},
+    el("div", {className: "pane-label", textContent: labelText}),
+    content);
+  if (footerNode) pane.append(footerNode);
+  return pane;
+}
+
 function askStray(q) {
   const send = (kind, name) => act("/api/answer", {group: q.group, person: q.person, kind, name});
-  return others(el("article", {className: "card"},
-    el("h2", {textContent: q.name ? `${q.owner} ou ${q.name} ?` : `Est-ce bien ${q.owner} ?`}),
-    ...strip(plural(q.count, "visage rangé", "visages rangés") + " chez " + q.owner, q.faces, "Visage à vérifier"),
-    ...strip("D'autres photos de " + q.owner, q.own, q.owner),
-    ...(q.name ? strip("Photos de " + q.name, q.near, q.name) : []),
-    el("div", {className: "two"}, ...(q.name ? [big(q.owner, () => send("stay")), big(q.name, () => send("yes"), true)]
-      : [big("Non", () => send("no")), big("Oui", () => send("stay"), true)]))), send, false, []);
+  const countText = plural(q.count, "visage rangé", "visages rangés") + " chez " + q.owner;
+  const card = el("article", {className: "card question-card"});
+
+  if (q.name) {
+    card.append(questionHeading([{name: q.owner}, " ou ", {name: q.name}, " ?"], countText));
+    card.append(el("div", {className: "suspect-block"},
+      el("div", {className: "pane-label", textContent: "Visages à vérifier"}),
+      faceGrid(q.faces, "Visage rangé chez " + q.owner, false)));
+    const leftBtn = makeDecisionButton("C'est " + q.owner, () => send("stay"), "", "N");
+    leftBtn.dataset.key = "left";
+    const rightBtn = makeDecisionButton("Déplacer chez " + q.name, () => send("yes"), "confirm", "O");
+    rightBtn.dataset.key = "right";
+    card.append(el("div", {className: "compare-grid"},
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner, leftBtn),
+      el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+  } else {
+    card.append(questionHeading(["Est-ce bien ", {name: q.owner}, " ?"], countText));
+    card.append(el("div", {className: "compare-grid"},
+      comparePane("Visages à vérifier", q.faces, "Visage à vérifier"),
+      el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner)));
+    const leftBtn = makeDecisionButton("Non, retirer", () => send("no"), "", "N");
+    leftBtn.dataset.key = "left";
+    const rightBtn = makeDecisionButton("Oui, c'est " + q.owner, () => send("stay"), "confirm", "O");
+    rightBtn.dataset.key = "right";
+    card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
+  }
+
+  return addSecondary(card, send, false, []);
 }
-function ask(q) {
+
+function askGroup(q) {
   const send = (kind, name) => act("/api/answer", {group: q.group, person: q.person, kind, name});
-  const box = el("article", {className: "card"},
-    el("h2", {textContent: q.name ? `Est-ce ${q.name} ?` : "Qui est-ce ?"}),
-    el("small", {textContent: plural(q.photos, "photo", "photos") + " sans nom"}),
-    el("div", {className: "faces"}, ...q.faces.map((f) => img(f, "Visage sans nom"))));
-  if (q.name) box.append(el("small", {textContent: "Photos déjà au nom de " + q.name}),
-    el("div", {className: "faces"}, ...q.near.map((f) => img(f, q.name))),
-    el("div", {className: "two"}, big("Non", () => send("no")), big("Oui", () => send("yes"), true)));
-  return others(box, send, !q.name, q.name ? [] : data.names.slice(0, 6));
+  const card = el("article", {className: "card question-card"});
+  const pill = plural(q.photos, "photo", "photos") + " sans nom";
+
+  if (q.name) {
+    card.append(questionHeading(["Est-ce ", {name: q.name}, " ?"], pill));
+    card.append(el("div", {className: "compare-grid"},
+      comparePane("À identifier", q.faces, "Visage sans nom"),
+      el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
+      comparePane("Déjà chez " + q.name, q.near, q.name)));
+    const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
+    leftBtn.dataset.key = "left";
+    const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
+    rightBtn.dataset.key = "right";
+    card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
+    return addSecondary(card, send, false, []);
+  }
+
+  card.append(questionHeading(["Qui est-ce ?"], pill));
+  card.append(el("div", {className: "suspect-block"},
+    el("div", {className: "pane-label", textContent: "Groupe à nommer"}),
+    faceGrid(q.faces, "Visage sans nom", false)));
+  return addSecondary(card, send, true, data.names.slice(0, 8));
 }
-const time = (at) => new Date(at * 1000).toLocaleString("fr-FR", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+
+function emptyCard(title, message) {
+  return el("div", {className: "card state-card"},
+    mascotIcon("state-mascot"),
+    el("h2", {textContent: title}),
+    el("p", {textContent: message}));
+}
+
+function describeAction(a) {
+  if (a.done === "out") return {text: "Retiré de " + a.from_name, badge: "Retiré", tone: "gold"};
+  if (a.done === "keep") return {text: a.from_name, badge: "Confirmé", tone: "ok"};
+  if (a.from_name && a.ok) return {text: a.from_name + " → " + a.name, badge: "Déplacé", tone: "acc"};
+  if (a.ok) return {text: a.name, badge: "Rangé", tone: "ok"};
+  if (a.done === "ignore") return {text: "Inconnu", badge: "Ignoré", tone: "neutral"};
+  return {text: "Pas " + a.name, badge: "Exclu", tone: "neutral"};
+}
+
 function askCamera(q) {
   const send = (kind, name) => act("/api/frigate/answer", {id: q.id, guess: q.guess, kind, name});
-  if (q.owner) return others(el("article", {className: "card"},
-    el("h2", {textContent: `${q.owner} ou ${q.name} ?`}),
-    ...strip("Photo rangée chez " + q.owner + " dans Frigate", q.faces, "Photo à vérifier"),
-    ...strip("Ses autres photos dans Frigate", q.own, q.owner),
-    ...strip("Photos de " + q.name, q.near, q.name),
-    el("div", {className: "two"}, big(q.owner, () => send("stay")), big(q.name, () => send("yes"), true)),
-    el("div", {className: "names"}, el("button", {className: "b", textContent: "Aucun des deux : la retirer", onclick: () => send("no")}))),
-    send, false, [], "Passer");
-  const box = el("article", {className: "card"},
-    el("h2", {textContent: q.name ? `Est-ce ${q.name} ?` : "Qui est-ce ?"}),
-    el("small", {textContent: `Vu par une caméra, ${time(q.at)}. ` + (q.seen ? `Frigate pense à ${q.seen} (${q.score} %).` : "Frigate ne sait pas.")}),
-    el("div", {className: "faces"}, ...q.faces.map((f) => img(f, "Visage vu par une caméra"))));
-  if (q.name) box.append(...strip("Photos de " + q.name, q.near, q.name),
-    el("div", {className: "two"}, big("Non", () => send("no")), big("Oui", () => send("yes"), true)));
-  return others(box, send, !q.name, q.name ? [] : data.names.slice(0, 6), "Flou, passer");
-}
-function drawCameras(f) {
-  const set = (on) => act("/api/frigate/link", {on}), box = [];
-  if (!f.on) box.push(el("p", {textContent: "Bobine enverra à Frigate quelques photos des personnes que tu as nommées, et y suivra tes corrections. Les visages vus par tes caméras apparaîtront ici, à nommer."}),
-    el("button", {className: "b main", textContent: "Relier à Frigate", onclick: () => set(true)}));
-  else {
-    box.push(el("strong", {textContent: `Frigate connaît ${plural(f.people, "personne", "personnes")} (${plural(f.photos, "image", "images")})`}));
-    f.off.forEach((o) => box.push(el("div", {className: "row"}, el("div"), el("div", {textContent: `${o.name} : supprimé dans Frigate`}),
-      el("button", {className: "b", textContent: "Remettre", onclick: () => act("/api/frigate/back", {key: o.key})}))));
-    box.push(el("div", {className: "names"}, el("button", {className: "b quiet", textContent: "Couper le lien", onclick: () => set(false)})));
+  const card = el("article", {className: "card question-card"});
+
+  if (q.owner) {
+    card.append(questionHeading([{name: q.owner}, " ou ", {name: q.name}, " ?"], "Frigate"));
+    card.append(el("div", {className: "suspect-block"},
+      el("div", {className: "pane-label", textContent: "Photo rangée chez " + q.owner + " dans Frigate"}),
+      faceGrid(q.faces, "Photo à vérifier", false)));
+    const leftBtn = makeDecisionButton("C'est " + q.owner, () => send("stay"), "", "N");
+    leftBtn.dataset.key = "left";
+    const rightBtn = makeDecisionButton("Déplacer chez " + q.name, () => send("yes"), "confirm", "O");
+    rightBtn.dataset.key = "right";
+    card.append(el("div", {className: "compare-grid"},
+      comparePane("Ses autres photos dans Frigate", q.own, q.owner, leftBtn),
+      el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+    const removeBar = el("div", {className: "secondary-bar"});
+    const removeBtn = el("button", {type: "button", className: "b chip", textContent: "Aucun des deux : la retirer"});
+    removeBtn.addEventListener("click", () => send("no"));
+    removeBar.append(removeBtn);
+    card.append(removeBar);
+    return addSecondary(card, send, false, [], "Passer");
   }
-  $("camLink").replaceChildren(...box);
-  $("camRecentBox").hidden = !f.on || !f.recent.length;
-  $("camRecent").replaceChildren(...f.recent.map((a) => row(a, a.label, "Annuler", "/api/frigate/undo")));
-  $("camLogBox").hidden = !f.on || !f.log.length;
-  $("camLog").replaceChildren(...f.log.map((l) => el("div", {className: "row"}, el("div"),
-    el("div", {}, l.text[0].toUpperCase() + l.text.slice(1), el("br"), el("small", {textContent: time(l.at)})))));
+
+  const hint = "Vu par une caméra, " + formatTime(q.at) + ". " +
+    (q.seen ? "Frigate pense à " + q.seen + " (" + q.score + " %)." : "Frigate ne sait pas.");
+  if (q.name) {
+    card.append(questionHeading(["Est-ce ", {name: q.name}, " ?"], "Caméra"));
+    card.append(el("p", {className: "q-sub", textContent: hint}));
+    card.append(el("div", {className: "compare-grid"},
+      comparePane("Visage vu par une caméra", q.faces, "Visage vu par une caméra"),
+      el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
+      comparePane("Photos de " + q.name, q.near, q.name)));
+    const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
+    leftBtn.dataset.key = "left";
+    const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
+    rightBtn.dataset.key = "right";
+    card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
+    return addSecondary(card, send, false, [], "Flou, passer");
+  }
+
+  card.append(questionHeading(["Qui est-ce ?"], "Caméra"));
+  card.append(el("p", {className: "q-sub", textContent: hint}));
+  card.append(el("div", {className: "suspect-block"},
+    el("div", {className: "pane-label", textContent: "Visage vu par une caméra"}),
+    faceGrid(q.faces, "Visage vu par une caméra", false)));
+  return addSecondary(card, send, true, data.names.slice(0, 8), "Flou, passer");
 }
-function row(a, text, button, path = "/api/undo") {
-  return el("div", {className: "row"}, el("div", {className: "mini"}, ...a.sample.slice(0, 2).map((f) => img(f, "Visage rangé"))),
-    el("div", {}, el("strong", {textContent: text}), el("br"),
-      el("small", {textContent: time(a.at)})),
-    el("button", {className: "b", textContent: button, onclick: () => act(path, {id: a.id})}));
+
+function drawCameras(f) {
+  const set = (on) => act("/api/frigate/link", {on});
+  const nodes = [];
+  if (!f.on) {
+    const startBtn = el("button", {type: "button", className: "b main", textContent: "Relier à Frigate"});
+    startBtn.addEventListener("click", () => set(true));
+    nodes.push(
+      el("strong", {className: "cam-link-head", textContent: "Lien avec Frigate désactivé"}),
+      el("p", {
+        className: "cam-link-copy",
+        textContent: "Bobine enverra à Frigate quelques photos des personnes que tu as nommées, et y suivra tes corrections. Les visages vus par tes caméras apparaîtront ici, à nommer."
+      }),
+      startBtn
+    );
+  } else {
+    nodes.push(
+      el("strong", {
+        className: "cam-link-head",
+        textContent: "Frigate connaît " + plural(f.people, "personne", "personnes") + " (" + plural(f.photos, "image", "images") + ")"
+      })
+    );
+    if (f.off && f.off.length) {
+      nodes.push(el("div", {className: "list-card"},
+        ...f.off.map((o) => {
+          const backBtn = el("button", {type: "button", className: "b sm", textContent: "Remettre"});
+          backBtn.addEventListener("click", () => act("/api/frigate/back", {key: o.key}));
+          return el("div", {className: "row"},
+            el("div", {className: "row-body"},
+              el("div", {className: "row-title", textContent: o.name + " : supprimé dans Frigate"})),
+            backBtn);
+        })));
+    }
+    const stopBtn = el("button", {type: "button", className: "b quiet", textContent: "Couper le lien"});
+    stopBtn.addEventListener("click", () => set(false));
+    nodes.push(el("div", {className: "cam-link-actions"}, stopBtn));
+  }
+  $("camLink").replaceChildren(...nodes);
+
+  const camRecent = (f.on && f.recent) ? f.recent : [];
+  $("camRecentBox").hidden = !camRecent.length;
+  $("camRecentCount").textContent = String(camRecent.length);
+  $("camRecent").replaceChildren(...camRecent.map((a) => historyRow(a, "Annuler", "/api/frigate/undo", a.label)));
+
+  const camLog = (f.on && f.log) ? f.log : [];
+  $("camLogBox").hidden = !camLog.length;
+  $("camLogCount").textContent = String(camLog.length);
+  $("camLog").replaceChildren(...camLog.map((l) =>
+    el("div", {className: "row log-row"},
+      el("div", {className: "row-body"},
+        el("div", {className: "row-title", textContent: l.text ? l.text[0].toUpperCase() + l.text.slice(1) : ""}),
+        el("span", {className: "row-date", textContent: formatTime(l.at)})))));
 }
-const label = (a) => a.done === "out" ? `Retiré de ${a.from_name}` : a.done === "keep" ? `Bien ${a.from_name}`
-  : a.from_name && a.ok ? `${a.from_name} → ${a.name}` : a.ok ? a.name : a.done === "ignore" ? "Inconnu" : `Pas ${a.name}`;
+
+function historyRow(a, buttonLabel, undoPath = "/api/undo", customLabel = "") {
+  const info = customLabel ? {text: customLabel, badge: "", tone: ""} : describeAction(a);
+  const minis = el("div", {className: "mini-stack"},
+    ...a.sample.slice(0, 2).map((f) => faceButton(f, info.text, "mini-btn")));
+  const titleKids = [el("span", {textContent: info.text})];
+  if (info.badge) titleKids.push(el("span", {className: "tag " + info.tone, textContent: info.badge}));
+  const title = el("div", {className: "row-title"}, ...titleKids);
+  const btn = el("button", {type: "button", className: "b sm", textContent: buttonLabel});
+  btn.addEventListener("click", () => act(undoPath, {id: a.id}));
+  return el("div", {className: "row"},
+    minis,
+    el("div", {className: "row-body"}, title, el("span", {className: "row-date", textContent: formatTime(a.at)})),
+    btn);
+}
+
+function setTabLabel(btn, text, count) {
+  btn.replaceChildren(document.createTextNode(text));
+  if (count > 0) btn.append(el("span", {className: "count-pill", textContent: String(count)}));
+}
+
+function renderStats(stats, wrong) {
+  const grid = $("statsGrid");
+  const items = [
+    {value: stats.you, label: wrong ? "Corrigés par toi" : "Rangés par toi"},
+    {value: stats.auto, label: "Automatiques"}
+  ];
+  if (stats.wrong > 0) items.push({value: stats.wrong, label: "Erreurs corrigées"});
+  grid.classList.toggle("three", items.length === 3);
+  grid.replaceChildren(...items.map((it) =>
+    el("div", {className: "stat"},
+      el("span", {className: "stat-value", textContent: String(it.value)}),
+      el("span", {className: "stat-label", textContent: it.label}))));
+}
+
 function draw() {
-  // Les mal rangés d'abord : ils faussent aussi les exemples. Ensuite, au choix.
-  const f = data.frigate, chosen = (tab !== "cameras" || f) && tab || (data.strays.left ? "strays" : "groups");
-  const wrong = chosen === "strays", cam = chosen === "cameras", s = data.strays;
-  const {question: q, need} = cam ? {question: f.question} : wrong ? s : data, stats = wrong ? s : data.stats, of = data.of;
+  const f = data.frigate;
+  const chosen = (tab !== "cameras" || f) && tab || (data.strays.left ? "strays" : "groups");
+  const wrong = chosen === "strays";
+  const cam = chosen === "cameras";
+  const s = data.strays;
+  const {question: q, need} = cam ? {question: f.question} : wrong ? s : data;
+  const stats = wrong ? s : data.stats;
+  const of = data.of;
+  const groupsCount = data.left + data.nameless;
+
+  document.body.classList.toggle("is-working", Boolean(data.working || !data.ready || (cam && f && f.working)));
+  $("liveBadge").hidden = !(data.working || (!data.ready && !data.error) || (cam && f && f.working));
   $("tabs").hidden = !data.ready;
-  $("tabStrays").textContent = "Mal rangés" + (s.left ? ` (${s.left})` : "");
-  $("tabGroups").textContent = "Sans nom" + (data.left + data.nameless ? ` (${data.left + data.nameless})` : "");
-  $("tabStrays").setAttribute("aria-pressed", wrong);
-  $("tabGroups").setAttribute("aria-pressed", chosen === "groups");
+  $("helpBtn").hidden = false;
+
+  setTabLabel($("tabStrays"), "Mal rangés", s.left);
+  setTabLabel($("tabGroups"), "Sans nom", groupsCount);
+  $("tabStrays").setAttribute("aria-pressed", String(wrong));
+  $("tabGroups").setAttribute("aria-pressed", String(chosen === "groups"));
   $("tabCameras").hidden = !f;
-  $("tabCameras").textContent = "Caméras" + (f && f.left ? ` (${f.left})` : "");
-  $("tabCameras").setAttribute("aria-pressed", cam);
-  $("cameras").hidden = !cam; $("sorting").hidden = cam;
-  $("lead").textContent = !data.ready ? (data.error ? "" : "Je compare les visages, un instant…")
-    : cam ? (!f.on ? "Tes corrections ne vont pas encore dans Frigate." : f.left ? plural(f.left, "visage à vérifier", "visages à vérifier") + "."
-      : f.error ? "La mise à jour de Frigate s'est arrêtée, je réessaierai."
-      : f.working ? "Je mets Frigate à jour…" : "Rien à vérifier. Les prochains visages apparaîtront ici.")
-    : wrong ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
-      : data.working ? "Je cherche la suite…" : "Aucun visage ne semble mal rangé.")
-    : data.left ? `${plural(data.left, "groupe ressemble", "groupes ressemblent")} à quelqu'un que tu as nommé.`
-    : data.nameless ? `${plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent")} à personne de connu. Les plus gros d'abord.`
-    : data.working ? "Je cherche la suite…" : "Tout est rangé. Je continue de surveiller les nouvelles photos.";
-  if (data.error) fail(new Error(data.error));
-  else if (cam && f.error) fail(new Error(f.error));
-  const key = q ? chosen + (cam ? q.id + q.guess : q.group + q.person) : "";
-  if (key !== shown || !key) { $("question").replaceChildren(...(q ? [cam ? askCamera(q) : wrong ? askStray(q) : ask(q)] : [])); shown = key; }
+  if (f) {
+    setTabLabel($("tabCameras"), "Caméras", f.left);
+    $("tabCameras").setAttribute("aria-pressed", String(cam));
+  }
+  $("cameras").hidden = !cam;
+  $("sorting").hidden = cam;
+
+  $("lead").textContent = !data.ready
+    ? (data.error ? "" : "Bobine compare les empreintes des visages, un instant…")
+    : cam
+      ? (!f.on ? "Tes corrections ne vont pas encore dans Frigate."
+        : f.left ? plural(f.left, "visage à vérifier", "visages à vérifier") + "."
+          : f.error ? "La mise à jour de Frigate s'est arrêtée, je réessaierai."
+            : f.working ? "Mise à jour de Frigate en cours…"
+              : "Rien à vérifier. Les prochains visages apparaîtront ici.")
+      : wrong
+        ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
+          : data.working ? "Recherche de nouveaux visages à vérifier…" : "Aucun visage ne semble mal rangé.")
+        : data.left ? plural(data.left, "groupe ressemble", "groupes ressemblent") + " à quelqu'un que tu as nommé."
+          : data.nameless ? plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent") + " à personne de connu. Les plus gros d'abord."
+            : data.working ? "Recherche de la suite…" : "Tout est rangé. Bobine surveille les nouvelles photos.";
+
+  if (data.error) showError(data.error);
+  else if (cam && f.error) showError(f.error);
+  else showError("");
+
+  const key = q
+    ? chosen + ":" + (cam ? q.id + ":" + q.guess : q.group + ":" + q.person)
+    : (cam ? "cam:" + (f.on ? (f.error ? "err" : f.working ? "work" : "empty") : "off")
+      : (data.ready ? (data.working ? "working" : (wrong ? "strays-empty" : "groups-empty")) : "loading"));
+  if (key !== shown) {
+    let node;
+    if (q) {
+      node = cam ? askCamera(q) : wrong ? askStray(q) : askGroup(q);
+    } else if (cam) {
+      if (!f.on) node = emptyCard("Relie Bobine à Frigate", "Active le lien ci-dessous pour partager les prénoms et vérifier les visages vus par tes caméras.");
+      else if (f.error) node = emptyCard("Lien en pause", "La synchronisation avec Frigate sera retentée automatiquement.");
+      else if (f.working) node = emptyCard("Je mets Frigate à jour…", "Les visages sont en cours de synchronisation.");
+      else node = emptyCard("Rien à vérifier !", "Les prochains visages captés par tes caméras apparaîtront ici.");
+    } else if (!data.ready) {
+      node = emptyCard("Un instant, je développe la pellicule…", "Je compare les visages déjà nommés avec ceux qui attendent un prénom.");
+    } else if (data.working) {
+      node = emptyCard("Je cherche la suite…", "De nouvelles comparaisons sont en cours en arrière-plan.");
+    } else if (wrong) {
+      node = emptyCard("Tout est à sa place !", "Aucun visage ne semble rangé chez la mauvaise personne.");
+    } else {
+      node = emptyCard("C'est dans la boîte !", "Tout est rangé. Je repasse automatiquement toutes les heures sur les nouvelles photos.");
+    }
+    $("question").replaceChildren(node);
+    shown = key;
+  }
+
   if (cam) return drawCameras(f);
-  $("mode").textContent = !data.auto ? "Automatique coupé" : need ? `Encore ${plural(need, "« Oui »", "« Oui »")} avant que je range seul` : "Je range seul les cas les plus sûrs";
-  $("bar").hidden = !need; $("bar").value = (of - need) / of;
-  $("learned").textContent = `${wrong ? "Corrections" : "Groupes rangés"} par toi : ${stats.you}. Automatiquement : ${stats.auto}${stats.wrong ? ` (et ${plural(stats.wrong, "erreur corrigée", "erreurs corrigées")})` : ""}.`;
-  $("auto").checked = data.auto;
-  $("autoBox").hidden = !data.autos.length;
-  $("autos").replaceChildren(...data.autos.map((a) => row(a, label(a), "Erreur")));
-  $("recentBox").hidden = !data.recent.length;
-  $("recent").replaceChildren(...data.recent.map((a) => row(a, label(a), "Annuler")));
+
+  $("mode").textContent = !data.auto
+    ? "Rangement automatique coupé"
+    : need
+      ? "Encore " + plural(need, "« Oui »", "« Oui »") + " avant le mode auto"
+      : "Mode automatique actif";
+  $("learned").textContent = !data.auto
+    ? "Active l'interrupteur pour laisser Bobine ranger seule les cas les plus sûrs."
+    : need
+      ? "Plus tu confirmes, plus Bobine apprend la bonne limite pour ta photothèque."
+      : "Les cas très ressemblants sont rangés seuls ; tout reste annulable.";
+
+  const showBar = Boolean(data.auto && need > 0);
+  $("barWrap").hidden = !showBar;
+  if (showBar) {
+    const done = Math.max(0, of - need);
+    const pct = Math.min(100, Math.round((done / Math.max(1, of)) * 100));
+    $("barText").textContent = done + " / " + of;
+    $("barFill").style.width = pct + "%";
+    $("barRole").setAttribute("aria-valuemax", String(of));
+    $("barRole").setAttribute("aria-valuenow", String(done));
+  }
+
+  $("auto").checked = Boolean(data.auto);
+  renderStats(stats, wrong);
+
+  const autos = data.autos || [];
+  $("autoBox").hidden = !autos.length;
+  $("autoCount").textContent = String(autos.length);
+  const limitAutos = autoExpanded ? autos.length : 6;
+  $("autos").replaceChildren(...autos.slice(0, limitAutos).map((a) => historyRow(a, "Erreur")));
+  $("autoMoreWrap").hidden = autos.length <= 6;
+  $("autoMoreBtn").textContent = autoExpanded ? "Réduire" : "Voir tout (" + autos.length + ")";
+
+  const recent = data.recent || [];
+  $("recentBox").hidden = !recent.length;
+  $("recentCount").textContent = String(recent.length);
+  $("recent").replaceChildren(...recent.map((a) => historyRow(a, "Annuler")));
 }
+
 async function load() {
   data = await call("/api/state");
-  $("login").hidden = true; $("app").hidden = false;
+  $("login").hidden = true;
+  $("app").hidden = false;
   draw();
   clearTimeout(pollTimer);
-  if (data.working || data.frigate && data.frigate.working) pollTimer = setTimeout(() => load().catch(fail), data.working ? 2500 : 5000);
+  if (data.working || (data.frigate && data.frigate.working)) {
+    pollTimer = setTimeout(() => load().catch(fail), data.working ? 2500 : 5000);
+  }
 }
-$("tabStrays").onclick = () => { tab = "strays"; draw(); };
-$("tabGroups").onclick = () => { tab = "groups"; draw(); };
-$("tabCameras").onclick = () => { tab = "cameras"; draw(); };
-$("auto").onchange = () => act("/api/auto", {on: $("auto").checked});
-$("login").querySelector("form").onsubmit = async (e) => {
+
+$("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
+$("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
+$("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
+$("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("autoMoreBtn").addEventListener("click", () => { autoExpanded = !autoExpanded; draw(); });
+
+$("login").querySelector("form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  $("error").textContent = "";
-  try { await call("/api/login", Object.fromEntries(new FormData(e.target))); e.target.reset(); await load(); } catch (err) { fail(err); }
-};
-document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("app").hidden) load().catch(fail); });
-load().catch((e) => { if ($("login").hidden) fail(e); });
+  showError("");
+  try {
+    await call("/api/login", Object.fromEntries(new FormData(e.target)));
+    e.target.reset();
+    await load();
+  } catch (err) {
+    fail(err);
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ($("app").hidden || busy) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if ($("lightbox").open || $("helpModal").open) return;
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === "?") { e.preventDefault(); $("helpModal").showModal(); return; }
+  if (k === "1" && !$("tabs").hidden) { tab = "strays"; draw(); return; }
+  if (k === "2" && !$("tabs").hidden) { tab = "groups"; draw(); return; }
+  if (k === "3" && !$("tabs").hidden && data && data.frigate) { tab = "cameras"; draw(); return; }
+  if (k === "z") {
+    const camActive = tab === "cameras" && data && data.frigate;
+    const recentList = camActive ? (data.frigate.recent || []) : ((data && data.recent) || []);
+    const targetId = (!$("toast").hidden && lastUndoId) || (recentList[0] && recentList[0].id);
+    const targetPath = (!$("toast").hidden && lastUndoId) ? lastUndoPath : (camActive ? "/api/frigate/undo" : "/api/undo");
+    if (targetId) { e.preventDefault(); $("toast").hidden = true; act(targetPath, {id: targetId}); }
+    return;
+  }
+  const qRoot = $("question");
+  if (k === "o" || e.key === "ArrowRight") {
+    const btn = qRoot.querySelector('button[data-key="right"]');
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  } else if (k === "n" || e.key === "ArrowLeft") {
+    const btn = qRoot.querySelector('button[data-key="left"]');
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  } else if (k === "i") {
+    const btn = qRoot.querySelector('button[data-key="unknown"]');
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  } else if (k === "p") {
+    const btn = qRoot.querySelector('button[data-key="later"]');
+    if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !$("app").hidden) load().catch(fail);
+});
+
+load().catch((e) => {
+  if ($("login").hidden) fail(e);
+});
 </script>
 </body>
 </html>
