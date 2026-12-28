@@ -5,6 +5,7 @@ import json
 import re
 import tempfile
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict
@@ -26,7 +27,7 @@ def test_page() -> None:
     page = app.PAGE.read_text()
     html, script = page.split("<script>")
     called = set(re.findall(r'"(/api/[a-z/]+)"', script))
-    assert "/api/answer" in called and called - {"/api/login"} <= {*app.GET, *app.POST}
+    assert "/api/answer" in called and called - {"/api/login", "/api/logout"} <= {*app.GET, *app.POST}
     wanted, ids = set(re.findall(r'\$\("(\w+)"\)', script)), re.findall(r'\sid="(\w+)"', html)
     assert "question" in wanted and wanted <= set(ids) and len(ids) == len(set(ids))
     assert "{{version}}" in html
@@ -140,6 +141,13 @@ def test_http(user: str, face: str, foreign: str, group: str) -> None:
         assert status == 200 and data[:2] == b"\xff\xd8"
         assert ask(f"/face/{foreign}")[0] == 404             # visage d'un autre compte
         assert ask("/api/answer", {"group": group, "kind": "later"})[1]["undo"] is None
+        assert ask("/api/refresh")[0] == 404                 # jamais par un simple lien
+        account = app._accounts[user]                        # une seule analyse à la fois, puis une pause
+        for dirty, checked, wakes in ((True, 0, False), (False, time.time(), False), (False, 0, True)):
+            account.dirty, account.checked = dirty, checked
+            with mock.patch.object(account, "wake") as wake:
+                assert ask("/api/refresh", {})[1]["said"] and wake.called == wakes
+        assert "Max-Age=0" in ask("/api/logout", {})[2].getheader("Set-Cookie")
         assert ask("/api/auto", {"on": False})[0] == 200 and not ask("/api/state")[1]["auto"]
     finally:
         server.shutdown()

@@ -27,7 +27,8 @@ dans Immich.
   par contrôle.
 - **Tout s'annule** depuis la page : « Erreur » remet les visages où ils
   étaient et compte comme un « Non ».
-- Elle regarde les nouvelles photos toutes les heures.
+- Elle regarde les nouvelles photos toutes les heures, ou tout de suite avec
+  « Analyser maintenant ».
 
 - **[Frigate](https://frigate.video) suit**, si tu le relies (ci-dessous).
 
@@ -96,7 +97,8 @@ n'a pas de mot de passe : laisse-le dans Docker, sans le publier.
   Immich coupe tout.
 - **Frigate**, si tu le relies : sa bibliothèque de visages, rien d'autre.
 - **`/config`** : les réponses et la clé de chaque compte. Le mot de passe
-  n'est pas gardé.
+  n'est pas gardé. Se déconnecter ne ferme que la page : Bobine continue de
+  ranger les photos de ce compte.
 
 Écrite d'après Immich 3.4 et Frigate 0.18. Elle lit sa base directement : une mise à jour
 d'Immich qui en change la forme peut demander une mise à jour de Bobine, qui

@@ -38,7 +38,9 @@ CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
 PORT = int(os.environ.get("BOBINE_PORT") or 8103)
 VERSION = os.environ.get("BOBINE_VERSION") or "dev"
 SESSION_DAYS = 180
+COOKIE = "bobine={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}"
 REFRESH = 3600             # nouvelles photos, noms donnés dans Immich
+PAUSE = 10                 # entre deux analyses demandées à la main
 RETRY = 300                # après une erreur (base pas encore démarrée...)
 PER_GROUP = 12             # visages comparés par groupe sans nom
 PER_PERSON = 300           # et par personne, étalés dans le temps, sans les suspects
@@ -419,6 +421,16 @@ class Account:
         self.dirty = True
         _wake.set()
 
+    def look_again(self) -> Dict:
+        """« Analyser maintenant » : une seule à la fois."""
+        with self.lock:
+            if self.working or self.dirty:
+                return {"said": "Une analyse est déjà en cours."}
+            if time.time() - self.checked < PAUSE:
+                return {"said": "Je viens de regarder, rien de plus pour l'instant."}
+            self.wake()
+            return {"said": "Je regarde les nouvelles photos…"}
+
     @staticmethod
     def nudge() -> None:
         _wake.set()
@@ -772,6 +784,7 @@ POST = {
     "/api/answer": lambda a, b: a.answer(str(b.get("group")), str(b.get("person") or ""), str(b.get("kind")),
                                          b.get("name")),
     "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
+    "/api/refresh": lambda a, b: a.look_again(),
     "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
     "/api/frigate/link": linked(lambda a, b: a.nudge(), lambda a, b: a.link.switch(b.get("on") is True)),
     "/api/frigate/answer": linked(lambda a, b: a.link.answer(
@@ -944,8 +957,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "Requête illisible."})
         if self.path == "/api/login":
             token = login(str(body.get("email") or ""), str(body.get("password") or ""))
-            return self.reply(200, {}, Set_Cookie=f"bobine={token}; Path=/; HttpOnly; "
-                                                  f"SameSite=Lax; Max-Age={SESSION_DAYS * 86400}")
+            return self.reply(200, {}, Set_Cookie=COOKIE.format(token, SESSION_DAYS * 86400))
+        if self.path == "/api/logout":         # même si la session n'est plus valable
+            return self.reply(200, {}, Set_Cookie=COOKIE.format("", 0))
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
