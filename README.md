@@ -25,6 +25,8 @@ dans Immich.
 - **Jamais seule** quand deux personnes nommées sont trop proches (frères,
   sœurs), quand les deux visages sont sur une même photo, et une fois sur 15
   par contrôle.
+- **Dans le doute, la photo entière.** Agrandis un visage, puis `Espace` : la
+  photo complète, le visage encadré et la date.
 - **Tout s'annule** depuis la page : « Erreur » remet les visages où ils
   étaient et compte comme un « Non ».
 - Elle regarde les nouvelles photos toutes les heures, ou tout de suite avec
@@ -56,6 +58,7 @@ Ouvre `http://<serveur>:8103` et connecte-toi avec ton compte Immich.
 | `DB_HOST`, `DB_PORT` | `database`, `5432` | base d'Immich |
 | `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE_NAME` | | les mêmes que dans le `.env` d'Immich |
 | `BOBINE_PORT` | `8103` | port de la page |
+| `IMMICH_PUBLIC_URL` | *(vide : pas de lien)* | adresse d'Immich dans ton navigateur, pour « Ouvrir dans Immich » |
 
 ## Relier Frigate, dans les deux sens
 

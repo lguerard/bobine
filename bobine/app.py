@@ -660,7 +660,7 @@ class Account:
         if asked:
             s = asked[0]
             question = {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
-                        "person": s.person, "name": s.name, "owner": self.people[s.owner].name,
+                        "person": s.person, "name": s.name, "from": s.owner, "owner": self.people[s.owner].name,
                         "near": self.closest(s.faces, s.person) if s.person else [],
                         "own": self.closest(s.faces, s.owner)}
         return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need, "question": question}
@@ -693,6 +693,7 @@ class Account:
                 if p.name and p.id in self.groups:
                     sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
+                    "immich": immich.PUBLIC_URL,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
                     "left": len(asked), "nameless": len(unmatched), "question": question,
                     "names": sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values()),
@@ -766,6 +767,17 @@ def link_allowed(account: Account) -> bool:
     return bool(frigate.URL) and not any(a.link.on for a in _accounts.values() if a is not account)
 
 
+def photo_details(key: str, face: str, asset: str) -> Dict:
+    with immich.connect() as db:
+        at = immich.photo_time(db, asset)
+    return {"asset": asset, "at": at, "frame": immich.face_frame(key, face, asset)}
+
+
+def image_type(data: bytes) -> str:
+    """Immich fait ses aperçus en JPEG ou en WebP, selon ses réglages."""
+    return "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+
+
 def linked(action, claim=None):
     """Demande réservée au compte relié à Frigate."""
     def run(account: Account, body: Dict):
@@ -780,6 +792,11 @@ def linked(action, claim=None):
 
 # Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
 GET = {"/api/state": Account.state}
+GET_FACE = {                                   # suivi d'un visage du compte : (clé, visage, photo) -> réponse
+    "/face/": immich.face_image,
+    "/photo/": lambda key, face, asset: immich.preview(key, asset),
+    "/api/photo/": photo_details,
+}
 POST = {
     "/api/answer": lambda a, b: a.answer(str(b.get("group")), str(b.get("person") or ""), str(b.get("kind")),
                                          b.get("name")),
@@ -921,13 +938,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "Connexion nécessaire."})
         if path in GET:
             return self.reply(200, GET[path](account))
-        face = re.fullmatch(rf"/face/({UUID})", path)
-        if face:
+        face = re.fullmatch(rf"(/.+/)({UUID})", path)
+        if face and face[1] in GET_FACE:
             with immich.connect() as db:
-                asset = immich.own_face(db, account.user, face[1])
-            data = immich.face_image(account.saved["key"], face[1], asset) if asset else None
+                asset = immich.own_face(db, account.user, face[2])
+            data = GET_FACE[face[1]](account.saved["key"], face[2], asset) if asset else None
+            if isinstance(data, dict):
+                return self.reply(200, data)
             if data:
-                return self.reply(200, data, "image/jpeg", Cache_Control="private, max-age=86400")
+                return self.reply(200, data, image_type(data), Cache_Control="private, max-age=86400")
         shot = re.fullmatch(r"/camera/([^/]+)/([^/]+)", path)
         if shot and account.link.has(*map(urllib.parse.unquote, shot.groups())):
             return self.reply(200, frigate.image(*map(urllib.parse.unquote, shot.groups())), "image/webp",
@@ -1059,5 +1078,7 @@ def main() -> None:
             _accounts[file.stem] = Account(file.stem)
     threading.Thread(target=worker, daemon=True).start()
     _wake.set()
+    if os.environ.get("IMMICH_PUBLIC_URL") and not immich.PUBLIC_URL:
+        log("IMMICH_PUBLIC_URL ignorée : elle doit commencer par http:// ou https://")
     log(f"Bobine {VERSION}, page sur le port {PORT}, Immich : {immich.URL}")
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

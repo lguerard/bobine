@@ -137,4 +137,5 @@ class FakeImmich:
             own_face=lambda db, user, face: self.faces[face][1]
             if face in self.faces and self.owner(face) == user else None,
             photo_info=lambda db, ids: {f: (.3, 1.7e9 + 86400 * 60 * int(f[:8], 16)) for f in ids},
+            photo_time=lambda db, asset: 1.7e9 + 86400 * 60 * int(asset[:8], 16) % 1e8,
             face_model=lambda db: "buffalo_l")

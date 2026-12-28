@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict
 from unittest import mock
 
-from bobine import app
+from bobine import app, immich
 from bobine.app import Account
 from bobine.fake import FakeImmich
 from bobine.link import UserError
@@ -19,6 +19,7 @@ from bobine.link import UserError
 
 def run() -> None:
     test_page()
+    test_public_url()
     test_account()
 
 
@@ -27,10 +28,17 @@ def test_page() -> None:
     page = app.PAGE.read_text()
     html, script = page.split("<script>")
     called = set(re.findall(r'"(/api/[a-z/]+)"', script))
-    assert "/api/answer" in called and called - {"/api/login", "/api/logout"} <= {*app.GET, *app.POST}
+    assert "/api/answer" in called and called - {"/api/login", "/api/logout"} <= {*app.GET, *app.GET_FACE, *app.POST}
     wanted, ids = set(re.findall(r'\$\("(\w+)"\)', script)), re.findall(r'\sid="(\w+)"', html)
     assert "question" in wanted and wanted <= set(ids) and len(ids) == len(set(ids))
     assert "{{version}}" in html
+
+
+def test_public_url() -> None:
+    assert immich.public_url(" https://photos.exemple.fr/ ") == "https://photos.exemple.fr"
+    assert immich.public_url("http://10.0.0.2:2283/immich") == "http://10.0.0.2:2283/immich"
+    for text in ("", "photos.exemple.fr", "javascript:alert(1)", "https://", "ftp://x", "http://x/?a", "http://[x"):
+        assert immich.public_url(text) == "", text
 
 
 def test_account() -> None:
@@ -139,7 +147,13 @@ def test_http(user: str, face: str, foreign: str, group: str) -> None:
         assert ask("/api/state")[1]["ready"] and ask("/api/rien", {})[0] == 404
         status, data, _ = ask(f"/face/{face}")
         assert status == 200 and data[:2] == b"\xff\xd8"
-        assert ask(f"/face/{foreign}")[0] == 404             # visage d'un autre compte
+        status, data, reply = ask(f"/photo/{face}")
+        assert status == 200 and data[8:12] == b"WEBP" and reply.getheader("Content-Type") == "image/webp"
+        status, data, _ = ask(f"/api/photo/{face}")
+        assert status == 200 and data["frame"] == [.25, .25, .25, .5] and data["at"] > 0
+        for route in app.GET_FACE:                           # ni le visage d'un autre compte, ni sans connexion
+            assert ask(route + foreign)[0] == ask(route + "x")[0] == 404
+            assert ask(route + face, Cookie="")[0] == 401
         assert ask("/api/answer", {"group": group, "kind": "later"})[1]["undo"] is None
         assert ask("/api/refresh")[0] == 404                 # jamais par un simple lien
         account = app._accounts[user]                        # une seule analyse à la fois, puis une pause

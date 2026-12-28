@@ -1206,6 +1206,22 @@ dialog::backdrop {
   background: var(--track);
 }
 
+#lightbox.whole { max-width: min(94vw, 960px); width: fit-content; }
+.lightbox-frame { position: relative; margin: 0 auto; }
+.whole .lightbox-frame { width: fit-content; min-width: 200px; min-height: 120px; overflow: hidden; border-radius: var(--radius-md); }
+.whole .lightbox-img { width: auto; max-width: min(calc(94vw - 38px), 922px); }
+.face-mark {
+  position: absolute;
+  border: 3px solid var(--acc);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1.5px #fffdf9, 0 0 0 9999px rgba(16, 12, 10, 0.28);
+  pointer-events: none;
+}
+.lightbox-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 12px; }
+.lightbox-foot .row-date { margin: 0; }
+.immich-link { color: var(--soft); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; }
+.immich-link:hover { color: var(--acc); text-decoration: underline; }
+
 .shortcut-list {
   display: flex;
   flex-direction: column;
@@ -1467,7 +1483,15 @@ dialog::backdrop {
         </svg>
       </button>
     </div>
-    <img id="lightboxImg" class="lightbox-img" alt="">
+    <div class="lightbox-frame">
+      <img id="lightboxImg" class="lightbox-img" alt="">
+      <div id="lightboxMark" class="face-mark" hidden></div>
+    </div>
+    <div id="lightboxFoot" class="lightbox-foot">
+      <button type="button" id="lightboxToggle" class="b sm" autofocus></button>
+      <span id="lightboxDate" class="row-date"></span>
+      <a id="lightboxLink" class="immich-link" target="_blank" rel="noopener noreferrer" hidden>Ouvrir dans Immich ↗</a>
+    </div>
   </div>
 </dialog>
 
@@ -1488,6 +1512,7 @@ dialog::backdrop {
       <li><span>Plus tard</span><span class="shortcut-keys"><kbd>P</kbd></span></li>
       <li><span>Annuler la dernière action</span><span class="shortcut-keys"><kbd>Z</kbd></span></li>
       <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd><kbd id="helpCam" hidden>3</kbd></span></li>
+      <li><span>Photo agrandie : visage / photo entière</span><span class="shortcut-keys"><kbd>Espace</kbd></span></li>
       <li><span>Afficher cette aide</span><span class="shortcut-keys"><kbd>?</kbd></span></li>
       <li><span>Fermer une fenêtre</span><span class="shortcut-keys"><kbd>Échap</kbd></span></li>
     </ul>
@@ -1571,13 +1596,56 @@ const formatTime = (at) => new Date(at * 1000).toLocaleString("fr-FR", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
 });
 
+const immichLink = (path) => data && data.immich ? data.immich + path : "";
+
+let light = null;   // photo agrandie : {id, face, whole, info}
+
 function openLightbox(id, caption) {
-  const dlg = $("lightbox");
-  $("lightboxImg").src = faceSrc(id);
+  const face = /^(?:\/face\/)?([0-9a-f-]{36})$/.exec(id);      // une image de caméra n'a pas de photo entière
+  light = {id, face: face && face[1], whole: false, info: null};
   $("lightboxImg").alt = caption || "Visage";
   $("lightboxTitle").textContent = caption || "Aperçu du visage";
-  if (typeof dlg.showModal === "function") dlg.showModal();
+  $("lightboxFoot").hidden = !light.face;
+  drawLightbox();
+  $("lightbox").showModal();
+  if (!light.face) return;
+  const mine = light;
+  call("/api/photo/" + mine.face).then((info) => {
+    mine.info = info;
+    if (light === mine) drawLightbox();
+  }).catch(() => {});                          // sans cadre ni date
 }
+
+function drawLightbox() {
+  const {id, face, whole, info} = light, img = $("lightboxImg"), src = whole ? "/photo/" + face : faceSrc(id);
+  if (img.getAttribute("src") !== src) img.src = src;
+  $("lightbox").classList.toggle("whole", whole);
+  $("lightboxToggle").replaceChildren(whole ? "Voir le visage" : "Photo entière", kbdHint("Espace"));
+  $("lightboxDate").textContent = info && info.at ? new Date(info.at * 1000).toLocaleString("fr-FR", {
+    day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC"
+  }) : "";
+  const link = info ? immichLink("/photos/" + info.asset) : "";
+  $("lightboxLink").hidden = !link;
+  if (link) $("lightboxLink").href = link;
+  const mark = $("lightboxMark"), frame = whole && info && info.frame;
+  mark.hidden = !(frame && img.complete && img.naturalWidth);
+  if (frame) ["left", "top", "width", "height"].forEach((side, i) => { mark.style[side] = frame[i] * 100 + "%"; });
+}
+
+function toggleLightbox() {
+  if (!light || !light.face) return;
+  light.whole = !light.whole;
+  drawLightbox();
+}
+
+$("lightboxImg").addEventListener("load", () => { if (light) drawLightbox(); });
+$("lightboxToggle").addEventListener("click", toggleLightbox);
+$("lightbox").addEventListener("keydown", (e) => {
+  if (e.key !== " " || e.target === $("lightboxToggle")) return;      // sur ce bouton, Espace clique déjà
+  e.preventDefault();
+  if (!e.repeat) toggleLightbox();
+});
+$("lightbox").addEventListener("keyup", (e) => { if (e.key === " " && e.target !== $("lightboxToggle")) e.preventDefault(); });
 
 $("lightboxClose").addEventListener("click", () => $("lightbox").close());
 $("lightbox").addEventListener("click", (e) => { if (e.target === $("lightbox")) $("lightbox").close(); });
@@ -1703,12 +1771,18 @@ function questionHeading(parts, pillText) {
   return el("div", {className: "q-head"}, h2, el("span", {className: "meta-pill", textContent: pillText}));
 }
 
-function comparePane(labelText, faces, alt, footerNode) {
+function personLabel(text, person) {
+  const label = el("div", {className: "pane-label", textContent: text}), href = person && immichLink("/people/" + person);
+  if (href) label.append(el("a", {className: "immich-link", href, target: "_blank", rel: "noopener noreferrer", textContent: "Immich ↗", title: "Ouvrir dans Immich"}));
+  return label;
+}
+
+function comparePane(labelText, faces, alt, footerNode, person) {
   const content = faces.length
     ? faceGrid(faces, alt, true)
     : el("div", {className: "pane-empty", textContent: "Aucun autre exemple disponible"});
   const pane = el("div", {className: "compare-pane"},
-    el("div", {className: "pane-label", textContent: labelText}),
+    personLabel(labelText, person),
     content);
   if (footerNode) pane.append(footerNode);
   return pane;
@@ -1729,15 +1803,15 @@ function askStray(q) {
     const rightBtn = makeDecisionButton("Déplacer chez " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "compare-grid"},
-      comparePane("D'autres photos de " + q.owner, q.own, q.owner, leftBtn),
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner, leftBtn, q.from),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
-      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn, q.person)));
   } else {
     card.append(questionHeading(["Est-ce bien ", {name: q.owner}, " ?"], countText));
     card.append(el("div", {className: "compare-grid"},
       comparePane("Visages à vérifier", q.faces, "Visage à vérifier"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("D'autres photos de " + q.owner, q.own, q.owner)));
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner, null, q.from)));
     const leftBtn = makeDecisionButton("Non, retirer", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.owner, () => send("stay"), "confirm", "O");
@@ -1758,7 +1832,7 @@ function askGroup(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("À identifier", q.faces, "Visage sans nom"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("Déjà chez " + q.name, q.near, q.name)));
+      comparePane("Déjà chez " + q.name, q.near, q.name, null, q.person)));
     const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
@@ -1806,7 +1880,7 @@ function askCamera(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("Ses autres photos dans Frigate", q.own, q.owner, leftBtn),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
-      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn, q.person)));
     const removeBar = el("div", {className: "secondary-bar"});
     const removeBtn = el("button", {type: "button", className: "b chip", textContent: "Aucun des deux : la retirer"});
     removeBtn.addEventListener("click", () => send("no"));
@@ -1823,7 +1897,7 @@ function askCamera(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("Visage vu par une caméra", q.faces, "Visage vu par une caméra"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("Photos de " + q.name, q.near, q.name)));
+      comparePane("Photos de " + q.name, q.near, q.name, null, q.person)));
     const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");

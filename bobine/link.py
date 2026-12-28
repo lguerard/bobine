@@ -677,6 +677,7 @@ class Link:
     def view(self, q: Question) -> Dict:
         source = lambda folder, files: [f"/camera/{frigate.quote(folder, safe='')}/{f}" for f in files]
         near: List[str] = []
+        same = self.persons().get(q.guess)
         if q.guess:
             ids = [f.id for p in self.persons().get(q.guess, []) for f in self.account.fine.get(p.id, [])
                    if f.id in self.account.vectors]
@@ -684,7 +685,7 @@ class Link:
             folder = self.folder(q.guess)
             near = [f"/face/{ids[i]}" for i in order] or source(folder, self.library.get(folder, [])[:4])
         return {"id": q.id, "faces": source(q.folder, q.files[:4]), "guess": q.guess,
-                "name": self.shown(q.guess) if q.guess else "", "near": near,
+                "name": self.shown(q.guess) if q.guess else "", "near": near, "person": same[0].id if same else "",
                 "owner": "" if q.folder == TRAIN else q.folder,
                 "own": [] if q.folder == TRAIN else source(q.folder, [
                     f for f in self.library.get(q.folder, []) if f != q.files[0]][:4]),
