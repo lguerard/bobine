@@ -694,14 +694,18 @@ class Account:
                 sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
                 if self.fine.get(p.id):
                     faces.setdefault(p.name, self.fine[p.id][-1].id)
-        return [{"name": n, "face": faces.get(n, "")} for n in
-                sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values())]
+        return [{"name": n, "face": faces.get(n, ""), "frigate": False} for n in sorted(sizes, key=lambda n: -sizes[n])] \
+            + [{"name": n, "face": "", "frigate": True} for n in sorted(self.frigate_only.values())]
 
-    def stray_question(self, later: set) -> Dict:
+    def about(self, who: str, *names: str) -> bool:
+        return not who or who in {n.casefold() for n in names}
+
+    def stray_question(self, later: set, who: str) -> Dict:
         """D'abord ceux qui ressemblent à quelqu'un d'autre, puis les isolés."""
         lessons = self.lessons(moved=True)
         top, need = learn.limit(lessons, 1 - strays.AUTO_GAIN)
-        todo = [s for s in self.strays if not later & set(s.faces)]
+        every = [s for s in self.strays if not later & set(s.faces)]
+        todo = [s for s in every if self.about(who, s.name, self.people[s.owner].name)]
         lost = sorted((s for s in todo if not s.person), key=lambda s: -len(s.faces))
         asked = learn.order([s for s in todo if s.person], lessons, top) + lost
         show = lambda s: {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
@@ -710,7 +714,7 @@ class Account:
                           "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
         named = asked[:len(asked) - len(lost)]
         after = learn.coming(named, lessons, 1 - strays.AUTO_GAIN, self.saved["auto"] and strays.automatic)
-        return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need,
+        return {"left": len(every), "asked": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need,
                 "question": show(asked[0]) if asked else None,
                 "prefetch": self.images(map(show, after or lost[not named:][:1]))}
 
@@ -726,14 +730,21 @@ class Account:
         return list(dict.fromkeys(f if f[0] == "/" else f"/face/{f}" for q in questions
                                   for f in q["faces"] + q["near"] + q.get("own", [])))
 
-    def state(self) -> Dict:
+    def state(self, who="") -> Dict:
+        """``who`` : seulement les questions sur cette personne ; ignoré si elle n'existe pas."""
         with self.lock:
+            names = self.known()
+            person = next((n["name"] for n in names if n["name"].casefold() == who.casefold()
+                           and not n["frigate"]), "")
+            who = person.casefold()
             now = time.time()
             later = {g for g, t in self.saved["later"].items() if t > now}
             lessons = self.lessons()
             top, need = learn.limit(lessons)
-            asked = learn.order([m for m in self.matches if m.group not in later], lessons, top)
-            unmatched = [g for g in self.unmatched if g not in later]
+            left = [m for m in self.matches if m.group not in later]
+            nameless = [g for g in self.unmatched if g not in later]
+            asked = learn.order([m for m in left if self.about(who, m.name)], lessons, top)
+            unmatched = [] if who else nameless
             question = self.group_question(asked[0].group, asked[0]) if asked \
                 else self.group_question(unmatched[0], None) if unmatched else None
             after = [(m.group, m) for m in learn.coming(asked, lessons, alone=self.saved["auto"] and learn.automatic)] \
@@ -749,11 +760,12 @@ class Account:
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
                     "immich": immich.PUBLIC_URL,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
-                    "left": len(asked), "nameless": len(unmatched), "question": question,
+                    "person": person, "left": len(left), "nameless": len(nameless), "asked": len(asked),
+                    "question": question,
                     "prefetch": self.images(self.group_question(*x) for x in after),
-                    "names": self.known(),
+                    "names": names,
                     "frigate": self.link.state() if link_allowed(self) else None,
-                    "strays": {**self.stray_question(later),
+                    "strays": {**self.stray_question(later, who),
                                "auto": sum(not a["undone"] for a in stray_autos),
                                "wrong": sum(a["undone"] for a in stray_autos),
                                "you": sum(a["done"] in ("move", "out") and not a["auto"] and not a["undone"]
@@ -850,7 +862,7 @@ def linked(action, claim=None):
 
 
 # Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
-GET = {"/api/state": Account.state}
+GET = {"/api/state": lambda a, q: a.state(q.get("person", ""))}
 GET_FACE = {                                   # suivi d'un visage du compte : (clé, visage, photo) -> réponse
     "/face/": immich.face_image,
     "/photo/": lambda key, face, asset: immich.preview(key, asset),
@@ -998,7 +1010,8 @@ class Handler(BaseHTTPRequestHandler):
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
         if path in GET:
-            return self.reply(200, GET[path](account))
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            return self.reply(200, GET[path](account, query))
         face = re.fullmatch(rf"(/.+/)({UUID})", path)
         if face and face[1] in GET_FACE:
             with immich.connect() as db:

@@ -109,6 +109,16 @@ def test_account() -> None:
         account.saved["later"][after] = time.time() + 60
         assert account.state()["prefetch"] == [f"/face/{f}" for f in spread(box.inside(g_zoe), 4)]
         account.saved["later"].clear()
+        # Une seule personne : ses questions et leur suite, sans toucher aux totaux.
+        for who, group in (("léa", g_lea), ("Tom", g_tom)):
+            seen = account.state(who)
+            assert seen["person"].casefold() == who.casefold() and seen["question"]["group"] == group
+            assert (seen["asked"], seen["left"], seen["nameless"], seen["prefetch"]) == (1, 2, 1, [])
+            assert seen["strays"]["asked"] == seen["strays"]["left"] == 1       # rangés chez Tom, ressemblent à Léa
+        assert account.state("Personne")["person"] == "" and account.state("Personne")["asked"] == 2
+        account.saved["later"][g_lea] = time.time() + 60
+        assert (account.state("Léa")["question"], account.state("Léa")["left"]) == (None, 1)
+        account.saved["later"].clear()
         # Oui, puis annulé : le groupe revient, sous un autre identifiant.
         done = account.answer(g_lea, p_lea, "yes")
         assert len(box.inside(p_lea)) == 15 and g_lea not in box.people[user]
@@ -222,6 +232,8 @@ def test_http(user: str, face: str, foreign: str, group: str) -> None:
         assert ask("/api/login", login_as, **{"Content-Type": "text/plain"})[0] == 403
         cookie = ask("/api/login", login_as)[2].getheader("Set-Cookie").split(";")[0]
         app._accounts[user].work()
+        assert ask("/api/state?person=l%C3%A9a")[1]["person"] == "Léa"
+        assert ask("/api/state?person=%3Cb%3E&x")[1]["person"] == ""
         assert ask("/api/state")[1]["ready"] and ask("/api/rien", {})[0] == 404
         status, data, _ = ask(f"/face/{face}")
         assert status == 200 and data[:2] == b"\xff\xd8"

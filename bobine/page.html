@@ -471,6 +471,11 @@ input:not([type="checkbox"]):focus {
   font-size: 14.5px;
 }
 
+.lead-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 4px 14px; }
+.lead-row .lead { flex: 1 1 250px; margin: 0; }
+.who { max-width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--card); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.who.on { border-color: var(--acc); color: var(--acc); }
+
 /* Question Card */
 .question-card {
   padding: 22px;
@@ -839,6 +844,8 @@ kbd {
 .swipe-hint.armed { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .swipe-hint.armed.right { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
 
+.secondary-bar:has(.chips-label) { padding-bottom: 12px; }
+
 /* Empty / Working state */
 .state-card {
   text-align: center;
@@ -861,6 +868,7 @@ kbd {
   letter-spacing: -0.02em;
 }
 
+.state-card .b { margin-top: 16px; }
 .state-card p {
   margin: 0 auto;
   max-width: 380px;
@@ -1453,7 +1461,10 @@ dialog::backdrop {
         <button type="button" class="tab-btn" id="tabGroups"></button>
         <button type="button" class="tab-btn" id="tabCameras" hidden></button>
       </nav>
-      <p id="lead" class="lead"></p>
+      <div class="lead-row">
+        <p id="lead" class="lead"></p>
+        <select id="who" class="who" aria-label="Montrer une seule personne" hidden></select>
+      </div>
       <div id="question"></div>
 
       <div id="cameras" hidden>
@@ -1589,6 +1600,7 @@ dialog::backdrop {
 const $ = (id) => document.getElementById(id);
 let data = null, tab = "", shown = "", toastTimer = 0, pollTimer = 0;
 let autoExpanded = false, busy = false, asked = 0, actError = "";
+let who = "", whoNames = "";   // une seule personne ; noms déjà mis dans la liste
 let lastUndo;   // {id, path} ; null : la dernière réponse ne s'annule pas ; undefined : voir l'historique
 
 function el(tag, props = {}, ...kids) {
@@ -2123,6 +2135,25 @@ function renderStats(stats, wrong) {
       el("span", {className: "stat-label", textContent: it.label}))));
 }
 
+// Refaite seulement si les noms changent : la liste peut être ouverte.
+function drawWho() {
+  const names = data.names.filter((n) => !n.frigate).map((n) => n.name).sort((a, b) => a.localeCompare(b, "fr"));
+  if (whoNames !== names.join("\n")) {
+    whoNames = names.join("\n");
+    $("who").replaceChildren(el("option", {value: "", textContent: "Tout le monde"}), ...names.map((n) => el("option", {value: n, textContent: n})));
+  }
+  who = data.person;                           // renommée ou disparue : retour à tout le monde
+  $("who").value = who;
+  $("who").classList.toggle("on", Boolean(who));
+  $("who").hidden = $("cameras").hidden === false || !names.length || !data.ready;
+}
+
+function setWho(name) {
+  who = name;
+  $("who").blur();                             // rend le clavier aux raccourcis
+  load().catch(fail);
+}
+
 function draw() {
   const f = data.frigate;
   const chosen = (tab !== "cameras" || f) && tab || (data.strays.left ? "strays" : "groups");
@@ -2151,6 +2182,7 @@ function draw() {
   }
   $("cameras").hidden = !cam;
   $("sorting").hidden = cam;
+  drawWho();
 
   $("lead").textContent = !data.ready
     ? (data.error ? "" : "Bobine compare les empreintes des visages, un instant…")
@@ -2160,10 +2192,11 @@ function draw() {
           : f.error ? "La mise à jour de Frigate s'est arrêtée, je réessaierai."
             : f.working ? "Mise à jour de Frigate en cours…"
               : "Rien à vérifier. Les prochains visages apparaîtront ici.")
+      : who && !(wrong ? s : data).asked ? "Seulement " + who + "."
       : wrong
-        ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
+        ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne" + (who ? ", à propos de " + who : "") + "."
           : data.working ? "Recherche de nouveaux visages à vérifier…" : "Aucun visage ne semble mal rangé.")
-        : data.left ? plural(data.left, "groupe ressemble", "groupes ressemblent") + " à quelqu'un que tu as nommé."
+        : data.asked ? plural(data.asked, "groupe ressemble", "groupes ressemblent") + " à " + (who || "quelqu'un que tu as nommé") + "."
           : data.nameless ? plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent") + " à personne de connu. Les plus gros d'abord."
             : data.working ? "Recherche de la suite…" : "Tout est rangé. Bobine surveille les nouvelles photos.";
 
@@ -2175,7 +2208,7 @@ function draw() {
   const key = q
     ? chosen + ":" + (cam ? q.id + ":" + q.guess : q.group + ":" + q.person)
     : (cam ? "cam:" + (f.on ? (f.error ? "err" : f.working ? "work" : "empty") : "off")
-      : (data.ready ? (data.working ? "working" : (wrong ? "strays-empty" : "groups-empty")) : "loading"));
+      : (data.ready ? (data.working ? "working" : (wrong ? "strays-empty:" : "groups-empty:") + who) : "loading"));
   if (key !== shown) {
     let node;
     if (q) {
@@ -2189,6 +2222,12 @@ function draw() {
       node = emptyCard("Un instant, je développe la pellicule…", "Je compare les visages déjà nommés avec ceux qui attendent un prénom.");
     } else if (data.working) {
       node = emptyCard("Je cherche la suite…", "De nouvelles comparaisons sont en cours en arrière-plan.");
+    } else if (who) {
+      node = emptyCard("Rien pour " + who, wrong ? "Aucun visage mal rangé ne concerne " + who + "."
+        : "Aucun groupe sans nom ne ressemble surtout à " + who + ".");
+      const allBtn = el("button", {type: "button", className: "b", textContent: "Voir tout le monde"});
+      allBtn.addEventListener("click", () => setWho(""));
+      node.append(allBtn);
     } else if (wrong) {
       node = emptyCard("Tout est à sa place !", "Aucun visage ne semble rangé chez la mauvaise personne.");
     } else {
@@ -2279,7 +2318,7 @@ async function load() {
   clearTimeout(pollTimer);
   let next;
   try {
-    next = await call("/api/state");
+    next = await call("/api/state" + (who ? "?person=" + encodeURIComponent(who) : ""));
   } catch (e) {
     if (turn === asked && $("login").hidden) again(10000);     // coupure passagère
     throw e;
@@ -2298,6 +2337,7 @@ $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
 $("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
 $("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
 $("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("who").addEventListener("change", () => setWho($("who").value));
 $("seenBtn").addEventListener("click", () => act("/api/seen", {last: data.autos[0].id}));
 $("autoMoreBtn").addEventListener("click", () => { autoExpanded = !autoExpanded; draw(); });
 
