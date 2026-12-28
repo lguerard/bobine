@@ -116,6 +116,7 @@ class Link:
         self.looks: Dict[str, Look] = {}
         self.shas: Dict[str, str] = {}
         self.failed: List[Tuple[str, str]] = []        # (personne, visage) sans envoi réussi depuis
+        self.cameras: Dict[str, str] = {}              # passage -> caméra
         self.examples: Dict[str, np.ndarray] = {}      # clé -> empreintes d'Immich
         self.questions: List[Question] = []
         self.again = True
@@ -198,6 +199,7 @@ class Link:
                     self.correct()
                 self.account.save()
             self.look()                        # d'abord : reconnaît les photos déjà envoyées
+            self.place()
             self.send()
             self.error = ""
         except FrigateError as exc:
@@ -511,6 +513,19 @@ class Link:
             self.adopt()
             self.ask()
 
+    def place(self) -> None:
+        """Caméra des passages à montrer. Un confort : un échec ne dérange rien."""
+        with self.lock:
+            events = [q.id.split("/", 1)[1] for q in self.questions if q.folder == TRAIN]
+            self.cameras = {e: c for e, c in self.cameras.items() if e in events}
+            todo = [e for e in events if e not in self.cameras]
+        try:
+            found = frigate.cameras(todo) if todo else {}
+        except (FrigateError, ValueError, TypeError, KeyError):
+            return
+        with self.lock:
+            self.cameras.update(found)
+
     def adopt(self) -> None:
         """Photos envoyées sans que Bobine l'ait noté (ancien script, arrêt au
         milieu) : retrouver leur visage dans Immich, pour qu'elles suivent les
@@ -781,6 +796,7 @@ class Link:
                 "own": [] if q.folder == TRAIN else source(q.folder, [
                     f for f in self.library.get(q.folder, []) if f != q.files[0]][:4]),
                 "at": 0 if q.folder != TRAIN else float(q.id.split("/")[1].split("-")[0]),
+                "camera": self.cameras.get(q.id.split("/", 1)[1], "").replace("_", " "),
                 "seen": self.shown(key(q.seen)) if key(q.seen) else "", "score": round(q.score * 100)}
 
     def choice(self) -> Dict:

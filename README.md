@@ -81,7 +81,7 @@ lien, pour un seul compte Immich.
   personne dans Frigate l'est aussi dans Immich, et un nom changé là-bas
   change ici.
 - **Visages des caméras.** « Est-ce Léa ? », deviné d'après tes photos Immich :
-  la réponse entraîne Frigate. Bobine demande toujours, elle n'apprend rien
+  la réponse entraîne Frigate. La caméra et l'heure sont affichées. Bobine demande toujours, elle n'apprend rien
   seule à Frigate. Ces images n'entrent pas dans ta photothèque.
 - **Photos déjà dans Frigate** qui ressemblent à quelqu'un d'autre : elle
   demande avant d'y toucher.
@@ -108,7 +108,8 @@ n'a pas de mot de passe : laisse-le dans Docker, sans le publier.
   limitée aux personnes, aux visages et à l'affichage des photos : ni
   suppression ni téléchargement. Supprimer la clé « Bobine (visages) » dans
   Immich coupe tout.
-- **Frigate**, si tu le relies : sa bibliothèque de visages, rien d'autre.
+- **Frigate**, si tu le relies : sa bibliothèque de visages, et le nom de la
+  caméra de chaque passage à nommer (lu, jamais modifié). Rien d'autre.
 - **`/config`** : les réponses et la clé de chaque compte. Le mot de passe
   n'est pas gardé. Se déconnecter ne ferme que la page : Bobine continue de
   ranger les photos de ce compte.

@@ -2063,7 +2063,7 @@ function askCamera(q) {
     return addSecondary(card, send, {others: q.others, skip: [q.owner, q.name], passLabel: "Passer"});
   }
 
-  const hint = "Vu par une caméra, " + formatTime(q.at) + ". " +
+  const hint = (q.camera ? "Caméra « " + q.camera + " », " : "Vu par une caméra, ") + formatTime(q.at) + ". " +
     (q.seen ? "Frigate pense à " + q.seen + " (" + q.score + " %)." : "Frigate ne sait pas.");
   if (q.name) {
     card.append(questionHeading(["Est-ce ", {name: q.name}, " ?"], "Caméra"));

@@ -321,9 +321,21 @@ def test_excluded() -> None:
         said = {p["name"]: p for p in link.choice()["people"]}
         assert (said["Léa"]["ours"], said["Léa"]["rest"], said["Léa"]["on"]) == (3, 2, True)
         assert _refused(lambda: link.include("personne", False))
-        event = cams.seen("lea", lea)
+        event = cams.seen("lea", lea, camera="entree_nord")
         link.work()
         assert [q.guess for q in link.questions] == ["léa"]
+        # La caméra, demandée une fois ; sans elle, la question reste.
+        assert link.state()["question"]["camera"] == "entree nord" and link.cameras == {event: "entree_nord"}
+        asked = lambda: sum("event_ids" in a for a in cams.asked)
+        count = asked()
+        link.place()
+        assert asked() == count == 1
+        link.cameras, cams.down = {}, True
+        link.place()
+        with mock.patch.object(cams, "request", lambda *a, **k: b'[{"id": 1}, 2]'), cams.patched():
+            cams.down = False
+            link.place()
+        assert link.state()["question"]["camera"] == "" and not link.error
         # Écartée, avec un arrêt de Frigate au milieu : repris au passage suivant.
         link.include("léa", False)
         assert link.questions == []                      # et pas « Est-ce Tom ? »
@@ -387,7 +399,7 @@ def test_excluded() -> None:
         account.dirty = False
         link.work()
         link.work()
-        assert not link.error and files("Zoé") >= kept and event
+        assert not link.error and files("Zoé") >= kept
         # Son homonyme est la même personne : la réunir à lui la garde écartée.
         twin = fake.group(user, "Zoé", twin, 9, .3)
         account.refresh()
