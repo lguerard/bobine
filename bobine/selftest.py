@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Dict
 from unittest import mock
 
+import numpy as np
+
 from bobine import app, immich
 from bobine.app import Account
 from bobine.fake import FakeImmich
@@ -20,6 +22,7 @@ from bobine.link import UserError
 def run() -> None:
     test_page()
     test_public_url()
+    test_others()
     test_account()
 
 
@@ -39,6 +42,32 @@ def test_public_url() -> None:
     assert immich.public_url("http://10.0.0.2:2283/immich") == "http://10.0.0.2:2283/immich"
     for text in ("", "photos.exemple.fr", "javascript:alert(1)", "https://", "ftp://x", "http://x/?a", "http://[x"):
         assert immich.public_url(text) == "", text
+
+
+def test_others() -> None:
+    """Autres personnes proposées : proches, d'un autre nom, jamais refusées ni déjà sur la photo."""
+    P, F = immich.Person, immich.Face
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(app, "CONFIG_DIR", Path(tmp)):
+        account = Account("x")
+        names = {"a": "Léa", "b": "léa", "c": "Tom", "d": "Zoé", "e": "Paul", "g": ""}
+        account.people = {p: P(p, n, False) for p, n in names.items()}
+        account.groups = {p: [F(p + "1", p, "photo-" + p)] for p in names}
+        account.fine = {p: fs for p, fs in account.groups.items() if p != "g"}
+
+        def others(*distances) -> tuple:
+            account.conclude(np.array([distances]), list("abcde"), ["g"])
+            return account.matches[0].name, account.matches[0].others
+
+        assert others(.30, .31, .35, .36, .37) == ("Léa", ("c", "d"))      # deux au plus, homonyme écarté
+        assert others(.30, .31, .35, .50, .60) == ("Léa", ("c",))          # trop loin
+        account.note("g", "c", "Tom", .4, False)
+        assert others(.30, .31, .32, .36, .60) == ("Léa", ("d",))          # déjà refusé
+        account.fine["d"] = [F("d1", "d", "p1"), F("d2", "d", "p2")]
+        account.groups["g"] = [F("g1", "g", "p1"), F("g2", "g", "p2")]
+        assert others(.30, .31, .32, .36, .60) == ("Léa", ())              # sur les mêmes photos
+        assert [n["name"] for n in account.known()] == ["Léa", "léa", "Tom", "Zoé", "Paul"]
+        account.link.data["off"] = ["tom"]
+        assert account.link.others([(.3, "léa"), (.32, "tom"), (.4, "zoé"), (.5, "paul")]) == ("zoé",)
 
 
 def test_account() -> None:
@@ -87,6 +116,7 @@ def test_account() -> None:
         # Quelqu'un d'autre : rangé chez Tom, et « non » pour Léa ; les deux s'annulent ensemble.
         done = account.answer(g_lea, p_lea, "other", "tom")
         assert len(box.inside(p_tom)) == 18 and [a.ok for a in account.lessons()] == [False, False]
+        assert [a["distance"] for a in account.saved["answers"] if a["id"] == done["undo"]] == [None]
         account.undo(done["undo"])
         assert len(box.inside(p_tom)) == 15 and [a.person for a in account.lessons()] == ["tom"]
         # Mal rangés : déplacés, puis rendus.

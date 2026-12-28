@@ -772,8 +772,9 @@ kbd {
 
 .add-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin: 12px 0;
 }
 
 .add-form input {
@@ -787,6 +788,33 @@ kbd {
   padding: 0 20px;
   border-radius: var(--radius-md);
 }
+
+.suggest {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--card-alt);
+}
+.suggest li { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 4px 8px; border-radius: 9px; font-weight: 560; cursor: pointer; }
+.suggest li:hover, .suggest li[aria-selected="true"] { background: var(--track); }
+.suggest li[aria-selected="true"] { outline: 2px solid var(--acc); outline-offset: -2px; }
+.portrait {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--line);
+  color: var(--soft);
+  font-weight: 700;
+}
+.chip .portrait { width: 26px; height: 26px; margin-left: -6px; }
 
 /* Empty / Working state */
 .state-card {
@@ -1508,6 +1536,7 @@ dialog::backdrop {
     <ul class="shortcut-list">
       <li><span>Choix de droite / Oui</span><span class="shortcut-keys"><kbd>O</kbd><kbd>→</kbd></span></li>
       <li><span>Choix de gauche / Non</span><span class="shortcut-keys"><kbd>N</kbd><kbd>←</kbd></span></li>
+      <li><span>Quelqu'un d'autre</span><span class="shortcut-keys"><kbd>A</kbd></span></li>
       <li><span>Inconnu</span><span class="shortcut-keys"><kbd>I</kbd></span></li>
       <li><span>Plus tard</span><span class="shortcut-keys"><kbd>P</kbd></span></li>
       <li><span>Annuler la dernière action</span><span class="shortcut-keys"><kbd>Z</kbd></span></li>
@@ -1718,38 +1747,87 @@ function makeDecisionButton(labelText, onclick, variant, keyChar) {
   return btn;
 }
 
-function addSecondary(box, send, open, quick, passLabel = "Plus tard") {
+const plain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+const portrait = (p) => p.face ? el("img", {className: "portrait", src: faceSrc(p.face), alt: "", loading: "lazy"})
+  : el("span", {className: "portrait", textContent: p.name[0].toUpperCase()});
+
+// Champ « Prénom… » : la liste montre les personnes connues, sauf celles déjà proposées (skip).
+function namePicker(send, open, skip) {
   const input = el("input", {type: "text", placeholder: "Prénom…", maxLength: 80, required: true, autocomplete: "off"});
-  input.setAttribute("aria-label", "Prénom");
-  input.setAttribute("list", "known");
+  const list = el("ul", {id: "known", className: "suggest", hidden: true});
   const okBtn = el("button", {type: "submit", className: "b main", textContent: "Valider"});
-  const datalist = el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n})));
-  const form = el("form", {className: "add-form", hidden: !open}, input, datalist, okBtn);
+  const form = el("form", {className: "add-form", hidden: !open}, input, okBtn, list);
+  const people = data.names.filter((p) => !skip.includes(p.name));
+  let found = [], active = -1;
+  for (const [k, v] of Object.entries({role: "combobox", "aria-label": "Prénom", "aria-autocomplete": "list", "aria-controls": "known"})) input.setAttribute(k, v);
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Personnes déjà nommées");
+
+  const choose = (name) => { if (!busy) send("other", name); };
+  const point = (i) => {
+    active = i;
+    [...list.children].forEach((li, n) => li.setAttribute("aria-selected", String(n === i)));
+    if (i < 0) input.removeAttribute("aria-activedescendant");
+    else input.setAttribute("aria-activedescendant", "known" + i);
+  };
+  const show = (on) => {
+    const typed = plain(input.value), at = (p) => (" " + plain(p.name)).indexOf(" " + typed);
+    // Début d'un mot du nom d'abord, puis n'importe où ; à égalité, les plus présents.
+    const rank = (p) => at(p) === 0 ? 0 : at(p) > 0 ? 1 : plain(p.name).includes(typed) ? 2 : 3;
+    found = on ? people.filter((p) => rank(p) < 3).sort((a, b) => rank(a) - rank(b)).slice(0, 6) : [];
+    list.replaceChildren(...found.map((p, i) => {
+      const li = el("li", {id: "known" + i}, portrait(p), el("span", {textContent: p.name}));
+      li.setAttribute("role", "option");
+      li.addEventListener("mousedown", (e) => e.preventDefault());       // garde le clavier ouvert
+      li.addEventListener("click", () => choose(p.name));
+      return li;
+    }));
+    list.hidden = !found.length;
+    input.setAttribute("aria-expanded", String(found.length > 0));
+    okBtn.textContent = !typed || data.names.some((p) => plain(p.name) === typed) ? "Valider" : "Créer";
+    point(-1);
+  };
+  show(false);
+  input.addEventListener("focus", () => show(true));
+  input.addEventListener("input", () => show(true));
+  input.addEventListener("keydown", (e) => {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && found.length) {
+      e.preventDefault();
+      const n = found.length + 1;                // une place de plus : le texte tapé
+      point((active + 1 + (e.key === "ArrowDown" ? 1 : n - 1)) % n - 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      show(false);
+      form.hidden = !open;
+      input.blur();
+    }
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (input.value.trim()) send("other", input.value);
+    const typed = plain(input.value), same = data.names.filter((p) => plain(p.name) === typed);
+    if (active >= 0) choose(found[active].name);
+    else if (typed) choose(same.length === 1 ? same[0].name : input.value);      // « lea » : Léa, pas une nouvelle personne
   });
+  return form;
+}
 
-  if (quick.length) {
-    const quickWrap = el("div", {className: "secondary-bar"},
-      el("span", {className: "chips-label", textContent: "Personnes déjà nommées"}),
-      ...quick.map((n) => {
-        const chip = el("button", {type: "button", className: "b chip", textContent: n});
-        chip.addEventListener("click", () => send("other", n));
-        return chip;
-      }));
-    box.append(quickWrap, form);
-  } else {
-    box.append(form);
-  }
+function addSecondary(box, send, {open = false, names = [], others = [], skip = [], passLabel = "Plus tard"}) {
+  const chips = (label, people) => el("div", {className: "secondary-bar"},
+    el("span", {className: "chips-label", textContent: label}),
+    ...people.map((p) => {
+      const chip = el("button", {type: "button", className: "b chip"}, ...(p.face ? [portrait(p)] : []), document.createTextNode(p.name));
+      chip.addEventListener("click", () => send("other", p.name));
+      return chip;
+    }));
+  if (others.length) box.append(chips("Ou plutôt", others));
+  if (names.length) box.append(chips("Personnes déjà nommées", names));
+  const form = namePicker(send, open, skip);
+  box.append(form);
 
   const bar = el("div", {className: "secondary-bar"});
   if (!open) {
-    const otherBtn = el("button", {type: "button", className: "b chip", textContent: "Quelqu'un d'autre…"});
-    otherBtn.addEventListener("click", () => {
-      form.hidden = false;
-      input.focus();
-    });
+    const otherBtn = el("button", {type: "button", className: "b chip"}, document.createTextNode("Quelqu'un d'autre…"), kbdHint("A"));
+    otherBtn.addEventListener("click", openPicker);
     bar.append(otherBtn);
   }
   if (passLabel !== "Passer") {
@@ -1764,6 +1842,14 @@ function addSecondary(box, send, open, quick, passLabel = "Plus tard") {
   bar.append(laterBtn);
   box.append(bar);
   return box;
+}
+
+function openPicker() {
+  const form = $("question").querySelector(".add-form");
+  if (!form || busy) return;
+  form.hidden = false;
+  form.querySelector("input").focus();
+  form.scrollIntoView({block: "nearest", behavior: "smooth"});
 }
 
 function questionHeading(parts, pillText) {
@@ -1819,7 +1905,7 @@ function askStray(q) {
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
   }
 
-  return addSecondary(card, send, false, []);
+  return addSecondary(card, send, {others: q.others, skip: [q.owner, q.name]});
 }
 
 function askGroup(q) {
@@ -1838,14 +1924,14 @@ function askGroup(q) {
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
-    return addSecondary(card, send, false, []);
+    return addSecondary(card, send, {others: q.others, skip: [q.name]});
   }
 
   card.append(questionHeading(["Qui est-ce ?"], pill));
   card.append(el("div", {className: "suspect-block"},
     el("div", {className: "pane-label", textContent: "Groupe à nommer"}),
     faceGrid(q.faces, "Visage sans nom", false)));
-  return addSecondary(card, send, true, data.names.slice(0, 8));
+  return addSecondary(card, send, {open: true, names: data.names.slice(0, 8)});
 }
 
 function emptyCard(title, message) {
@@ -1886,7 +1972,7 @@ function askCamera(q) {
     removeBtn.addEventListener("click", () => send("no"));
     removeBar.append(removeBtn);
     card.append(removeBar);
-    return addSecondary(card, send, false, [], "Passer");
+    return addSecondary(card, send, {others: q.others, skip: [q.owner, q.name], passLabel: "Passer"});
   }
 
   const hint = "Vu par une caméra, " + formatTime(q.at) + ". " +
@@ -1903,7 +1989,7 @@ function askCamera(q) {
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
-    return addSecondary(card, send, false, [], "Flou, passer");
+    return addSecondary(card, send, {others: q.others, skip: [q.name], passLabel: "Flou, passer"});
   }
 
   card.append(questionHeading(["Qui est-ce ?"], "Caméra"));
@@ -1911,7 +1997,7 @@ function askCamera(q) {
   card.append(el("div", {className: "suspect-block"},
     el("div", {className: "pane-label", textContent: "Visage vu par une caméra"}),
     faceGrid(q.faces, "Visage vu par une caméra", false)));
-  return addSecondary(card, send, true, data.names.slice(0, 8), "Flou, passer");
+  return addSecondary(card, send, {open: true, names: data.names.slice(0, 8), passLabel: "Flou, passer"});
 }
 
 function drawCameras(f) {
@@ -2195,6 +2281,8 @@ document.addEventListener("keydown", (e) => {
   } else if (k === "n" || e.key === "ArrowLeft") {
     const btn = qRoot.querySelector('button[data-key="left"]');
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  } else if (k === "a") {
+    if (qRoot.querySelector(".add-form")) { e.preventDefault(); openPicker(); }
   } else if (k === "i") {
     const btn = qRoot.querySelector('button[data-key="unknown"]');
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }

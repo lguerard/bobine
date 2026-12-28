@@ -258,22 +258,25 @@ class Account:
             fine[p] = sorted(fine[p], key=lambda f: order[f.id]) or [f for f in groups[p] if f.id in vectors]
         found = []
         for i in np.flatnonzero(~good):
-            own, best = float(table[i, owner[i]]), None
+            own, best, others = float(table[i, owner[i]]), None, []
             ranks = [int(k) for k in np.argsort(table[i]) if k != owner[i]]
             for n, k in enumerate(ranks):
                 shared = sum((k, f.asset) in there for f in parts[i])
-                if table[i, k] > min(strays.FAR, own - strays.GAIN):
+                if table[i, k] > min(strays.FAR, (table[i, best[0]] if best else own) + learn.ALSO) \
+                        or len(others) == 2:
                     break
                 if 2 * shared > len(parts[i]):  # déjà sur ces photos, à sa place
                     continue
-                best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0)
-                break
+                if not best and not others and table[i, k] <= own - strays.GAIN:
+                    best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0)
+                else:
+                    others.append(biggest[k])
             for p in {f.group for f in parts[i]}:   # deux personnes du même nom : une question chacune
                 ids = tuple(sorted(f.id for f in parts[i] if f.group == p))
                 target = biggest[best[0]] if best else ""
                 found.append(Stray(ids, p, target, people[target].name if best else "", own,
                                    float(table[i, best[0]]) if best else 2.0, best[1] if best else 2.0,
-                                   bool(best and best[2])))
+                                   bool(best and best[2]), tuple(others)))
         return found, fine
 
     @staticmethod
@@ -307,22 +310,25 @@ class Account:
             if group in skip:
                 continue
             assets = [f.asset for f in self.groups[group]]
-            best: Optional[Match] = None
+            best, others = None, {}            # autres personnes possibles : nom -> identifiant
             for k in np.argsort(table[i]) if named else []:
                 distance = float(table[i, k])
-                if distance > learn.ASK_MAX:
+                if distance > min(learn.ASK_MAX, best.distance + learn.ALSO if best else 9) or len(others) == 2:
                     break
-                if names[k] in rejected.get(group, ()):
+                if names[k] in rejected.get(group, ()) or names[k] in others \
+                        or (best and names[k] == best.name.casefold()):
                     continue
                 shared = sum(a in photos[named[k]] for a in assets)
                 # Deux visages sur la même photo : deux personnes (sauf miroir, montage).
                 if shared >= 2 and shared > len(assets) / 5:
                     continue
+                if best:
+                    others[names[k]] = named[k]
+                    continue
                 other = min((float(table[i, j]) for j in range(len(named)) if names[j] != names[k]), default=2.0)
                 best = Match(group, named[k], self.people[named[k]].name, distance, other, shared > 0)
-                break
             if best:
-                self.matches.append(best)
+                self.matches.append(best._replace(others=tuple(others.values())))
             else:
                 self.unmatched.append(group)
         self.unmatched.sort(key=lambda g: -len(self.groups[g]))
@@ -649,6 +655,22 @@ class Account:
         sims = np.stack([self.vectors[f.id] for f in faces]) @ np.mean(mine, axis=0)
         return [faces[i].id for i in np.argsort(-sims)[:4]]
 
+    def choices(self, ids: Sequence[str], persons: Sequence[str]) -> List[Dict]:
+        """Autres personnes possibles, avec leur visage le plus proche."""
+        return [{"name": self.people[p].name, "face": next(iter(self.closest(ids, p)), "")} for p in persons]
+
+    def known(self) -> List[Dict]:
+        """Noms déjà donnés, les plus présents d'abord, avec un visage récent."""
+        sizes: Dict[str, int] = {}
+        faces: Dict[str, str] = {}
+        for p in sorted(self.people.values(), key=lambda p: -len(self.groups.get(p.id, ()))):
+            if p.name and p.id in self.groups:
+                sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
+                if self.fine.get(p.id):
+                    faces.setdefault(p.name, self.fine[p.id][-1].id)
+        return [{"name": n, "face": faces.get(n, "")} for n in
+                sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values())]
+
     def stray_question(self, later: set) -> Dict:
         """D'abord ceux qui ressemblent à quelqu'un d'autre, puis les isolés."""
         lessons = self.lessons(moved=True)
@@ -662,7 +684,7 @@ class Account:
             question = {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
                         "person": s.person, "name": s.name, "from": s.owner, "owner": self.people[s.owner].name,
                         "near": self.closest(s.faces, s.person) if s.person else [],
-                        "own": self.closest(s.faces, s.owner)}
+                        "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
         return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need, "question": question}
 
     def state(self) -> Dict:
@@ -680,7 +702,8 @@ class Account:
                 question = {"group": group, "photos": len({f.asset for f in self.groups[group]}),
                             "faces": [f.id for f in spread(self.groups[group], 4)],
                             "person": match.person if match else "", "name": match.name if match else "",
-                            "near": self.near(match) if match else []}
+                            "near": self.near(match) if match else [],
+                            "others": self.choices([f.id for f in self.groups[group]], match.others) if match else []}
             answers = self.saved["answers"]
             auto = [a for a in answers if a["auto"]]
             linked = {a["also"] for a in answers}      # le « non » d'une même réponse s'annule avec elle
@@ -688,15 +711,11 @@ class Account:
                 "id", "at", "name", "ok", "done", "sample", "undone", "from_name")}}
             group_autos = [a for a in auto if not a.get("from")]
             stray_autos = [a for a in auto if a.get("from")]
-            sizes: Dict[str, int] = {}
-            for p in self.people.values():
-                if p.name and p.id in self.groups:
-                    sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
                     "immich": immich.PUBLIC_URL,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
                     "left": len(asked), "nameless": len(unmatched), "question": question,
-                    "names": sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values()),
+                    "names": self.known(),
                     "frigate": self.link.state() if link_allowed(self) else None,
                     "strays": {**self.stray_question(later),
                                "auto": sum(not a["undone"] for a in stray_autos),

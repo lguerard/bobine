@@ -17,6 +17,8 @@ dans Immich.
   qui ressemblent plus à quelqu'un d'autre (« Léa ou Tom ? ») ou à personne
   (« Est-ce bien Léa ? »). Ta réponse les déplace dans Immich, ou les confirme
   pour de bon. En attendant, ces visages douteux ne servent plus d'exemples.
+- **Quelqu'un d'autre ?** `A` ouvre la liste des personnes déjà nommées, sans
+  répondre « Non » d'abord. Les plus ressemblantes sont proposées à côté.
 - **Elle apprend.** Après 20 « Oui », elle range seule les groupes plus
   ressemblants que ceux déjà confirmés ; la limite avance avec les réponses.
   Un « Non » la retient pour la personne concernée, des confusions chez

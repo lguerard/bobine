@@ -24,7 +24,7 @@ import numpy as np
 
 from bobine import frigate, immich
 from bobine.frigate import TRAIN, Failed, FrigateError, Look, NoFace, key
-from bobine.learn import NEAREST
+from bobine.learn import ALSO, NEAREST
 from bobine.strays import Stray, spread
 
 PHOTOS = 4                 # photos d'Immich par personne
@@ -58,6 +58,7 @@ class Question(NamedTuple):
     guess: str                          # clé de la personne ; "" : aucune
     seen: str = ""                      # ce que Frigate a cru, et à quel point
     score: float = 0.0
+    others: Tuple[str, ...] = ()        # autres personnes possibles, au plus deux
 
 
 def choose(faces: List[immich.Face], info: Dict[str, tuple], vectors: Dict[str, np.ndarray],
@@ -507,6 +508,10 @@ class Link:
         self.account.frigate_only = {k: self.shown(k) for k in examples if k not in self.examples
                                      and k not in data["off"]}
 
+    def others(self, near: List[Tuple[float, str]]) -> Tuple[str, ...]:
+        """Personnes presque aussi ressemblantes que la première."""
+        return tuple(k for d, k in near[1:] if d <= min(GUESS, near[0][0] + ALSO) and k not in self.data["off"])[:2]
+
     def ask_library(self, examples: Dict[str, np.ndarray]) -> List[Question]:
         """Images que Frigate range chez quelqu'un, et qui ressemblent à un autre."""
         out = []
@@ -520,7 +525,7 @@ class Link:
                 own = ranks(v, {k: rest})[0][0] if len(rest) else 2.0
                 near = ranks(v, {o: m for o, m in examples.items() if o != k})
                 if near and near[0][0] <= min(LIBRARY_FAR, own - LIBRARY_GAIN):
-                    out.append(Question(f"photo/{file}", folder, (file,), v, near[0][1]))
+                    out.append(Question(f"photo/{file}", folder, (file,), v, near[0][1], others=self.others(near)))
         return out
 
     def ask_cameras(self, examples: Dict[str, np.ndarray]) -> List[Question]:
@@ -544,7 +549,8 @@ class Link:
                     continue
             elif strangers is not None and float((strangers @ v).max()) >= 1 - STRANGER:
                 continue
-            q = Question(f"vu/{event}", TRAIN, tuple(s.file for s in shots), v, guess, top.name, top.score)
+            q = Question(f"vu/{event}", TRAIN, tuple(s.file for s in shots), v, guess, top.name, top.score,
+                         self.others(near) if guess else ())
             (clear if guess else vague).append(q)
         # Là où Frigate se trompe d'abord, puis ce qu'il ne sait pas dire.
         clear.sort(key=lambda q: not (q.seen and key(q.seen) != q.guess))
@@ -676,16 +682,20 @@ class Link:
 
     def view(self, q: Question) -> Dict:
         source = lambda folder, files: [f"/camera/{frigate.quote(folder, safe='')}/{f}" for f in files]
-        near: List[str] = []
-        same = self.persons().get(q.guess)
-        if q.guess:
-            ids = [f.id for p in self.persons().get(q.guess, []) for f in self.account.fine.get(p.id, [])
+
+        def like(k: str) -> List[str]:
+            """Photos de cette personne les plus proches de l'image."""
+            ids = [f.id for p in self.persons().get(k, []) for f in self.account.fine.get(p.id, [])
                    if f.id in self.account.vectors]
             order = np.argsort([-float(self.account.vectors[f] @ q.vector) for f in ids])[:4] if ids else []
-            folder = self.folder(q.guess)
-            near = [f"/face/{ids[i]}" for i in order] or source(folder, self.library.get(folder, [])[:4])
+            folder = self.folder(k)
+            return [f"/face/{ids[i]}" for i in order] or source(folder, self.library.get(folder, [])[:4])
+
+        near = like(q.guess) if q.guess else []
+        same = self.persons().get(q.guess)
         return {"id": q.id, "faces": source(q.folder, q.files[:4]), "guess": q.guess,
                 "name": self.shown(q.guess) if q.guess else "", "near": near, "person": same[0].id if same else "",
+                "others": [{"name": self.shown(k), "face": next(iter(like(k)), "")} for k in q.others],
                 "owner": "" if q.folder == TRAIN else q.folder,
                 "own": [] if q.folder == TRAIN else source(q.folder, [
                     f for f in self.library.get(q.folder, []) if f != q.files[0]][:4]),

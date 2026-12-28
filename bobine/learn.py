@@ -23,6 +23,7 @@ TOLERANCE = 0.02       # un « non » sur 50 « oui » n'arrête pas tout
 AUTO_MAX = 0.60        # jamais automatique au-delà, quoi qu'il arrive
 ASK_MAX = 0.72         # au-delà, la suggestion n'aide plus
 RUNNER_UP = 0.08       # écart exigé avec la deuxième personne (frères, sœurs)
+ALSO = 0.12            # autres personnes montrées à côté de la suggestion : au plus à cet écart
 OWN_NO = 0.03          # rester en deçà du « non » le plus net de cette personne
 PERSON_YES = 3         # « oui » pour une personne avant de la ranger seule
 CONTROL = 15           # une fusion automatique sur 15 est quand même demandée
@@ -42,6 +43,7 @@ class Match(NamedTuple):
     distance: float
     runner_up: float   # distance de la meilleure personne d'un AUTRE nom
     together: bool     # vus ensemble sur une même photo
+    others: Tuple[str, ...] = ()   # autres personnes possibles, au plus deux
 
 
 def distances(faces: np.ndarray, person: np.ndarray, rows: np.ndarray) -> np.ndarray:
