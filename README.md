@@ -19,6 +19,8 @@ dans Immich.
   pour de bon. En attendant, ces visages douteux ne servent plus d'exemples.
 - **Quelqu'un d'autre ?** `A` ouvre la liste des personnes déjà nommées, sans
   répondre « Non » d'abord. Les plus ressemblantes sont proposées à côté.
+- **Au clavier ou au doigt.** `→` et `←` répondent, `?` montre les autres
+  raccourcis ; sur un téléphone, glisse la carte à droite ou à gauche.
 - **Elle apprend.** Après 20 « Oui », elle range seule les groupes plus
   ressemblants que ceux déjà confirmés ; la limite avance avec les réponses.
   Un « Non » la retient pour la personne concernée, des confusions chez

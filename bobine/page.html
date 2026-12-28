@@ -816,6 +816,29 @@ kbd {
 }
 .chip .portrait { width: 26px; height: 26px; margin-left: -6px; }
 
+/* Glisser la carte : le geste annonce le bouton qu'il déclenche */
+#question { touch-action: pan-y; }
+.swipe-hint {
+  position: fixed;
+  top: 38%;
+  left: 50%;
+  z-index: 40;
+  max-width: 82vw;
+  padding: 12px 22px;
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--soft);
+  font-size: 17px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.swipe-hint.armed { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.swipe-hint.armed.right { background: var(--ok); border-color: var(--ok); color: var(--on-ok); }
+
 /* Empty / Working state */
 .state-card {
   text-align: center;
@@ -1500,6 +1523,8 @@ dialog::backdrop {
   <button type="button" id="toastUndo" class="toast-undo">Annuler</button>
   <div class="toast-bar" aria-hidden="true"></div>
 </div>
+
+<div id="swipeHint" class="swipe-hint" aria-hidden="true" hidden></div>
 
 <dialog id="lightbox" aria-label="Aperçu du visage">
   <div class="modal-inner">
@@ -2312,6 +2337,53 @@ document.addEventListener("keydown", (e) => {
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
   }
 });
+
+// Glisser à droite ou à gauche : comme → et ←, avec les boutons de la carte.
+const SWIPE = 80, EDGE = 24;                   // pixels ; les bords servent au « retour » du téléphone
+let drag = null;
+
+function endDrag() {
+  if (!drag) return;
+  drag.card.style.transform = "";
+  $("swipeHint").hidden = true;
+  drag = null;
+}
+
+$("question").addEventListener("touchstart", (e) => {
+  endDrag();
+  const {clientX: x, clientY: y} = e.touches[0], card = $("question").querySelector(".question-card");
+  if (e.touches.length > 1 || busy || !card || $("lightbox").open || $("helpModal").open
+    || x < EDGE || x > innerWidth - EDGE || e.target.closest(".add-form")) return;
+  drag = {x, y, card, moving: false, btn: null};
+}, {passive: true});
+
+$("question").addEventListener("touchmove", (e) => {
+  if (!drag) return;
+  const dx = e.touches[0].clientX - drag.x, dy = e.touches[0].clientY - drag.y;
+  if (e.touches.length > 1 || busy || !drag.card.isConnected) return endDrag();
+  if (!drag.moving) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return endDrag();      // fait défiler la page
+    if (Math.abs(dx) < 12 || Math.abs(dx) <= 2 * Math.abs(dy)) return;
+    drag.moving = true;
+  }
+  const side = dx > 0 ? "right" : "left", btn = drag.card.querySelector('button[data-key="' + side + '"]'), hint = $("swipeHint");
+  const armed = Math.abs(dx) >= SWIPE && Math.abs(dx) > 2 * Math.abs(dy);
+  drag.btn = armed ? btn : null;
+  hint.hidden = !btn;
+  if (!btn) return;                            // « Qui est-ce ? » : ni oui ni non
+  hint.textContent = btn.firstChild.textContent;
+  hint.className = "swipe-hint " + side + (armed ? " armed" : "");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) drag.card.style.transform = "translateX(" + Math.max(-60, Math.min(60, dx / 2)) + "px)";
+}, {passive: true});
+
+$("question").addEventListener("touchend", (e) => {
+  if (!drag) return;
+  const {btn, moving} = drag;
+  endDrag();
+  if (moving && e.cancelable) e.preventDefault();              // pas de clic sur la photo sous le doigt
+  if (btn && btn.isConnected && !btn.disabled && !busy) btn.click();
+});
+$("question").addEventListener("touchcancel", endDrag);
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !$("app").hidden) load().catch(fail);
