@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import psycopg
 
-from bobine import frigate, immich, learn, link, strays
+from bobine import doubles, frigate, immich, learn, link, strays
 from bobine.immich import ImmichError
 from bobine.learn import Answer, Match
 from bobine.link import Link, UserError
@@ -78,6 +78,7 @@ class Account:
         self.lock = threading.RLock()
         self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
                             "sure": None,      # visage confirmé -> nom, en minuscules
+                            "distinct": [],    # paires de personnes qui n'en sont pas une seule
                             "seen": 0,         # dernier rangement automatique vérifié
                             "names": None,     # personne -> son nom à la dernière lecture
                             "frigate": None}   # voir link.py
@@ -90,6 +91,7 @@ class Account:
         self.unmatched: List[str] = []         # sans suggestion, les plus gros d'abord
         self.strays: List[Stray] = []          # rangés chez quelqu'un, sans doute à tort
         self.fine: Dict[str, List[immich.Face]] = {}   # visages non suspects de chaque personne
+        self.doubles: List[doubles.Double] = []    # personnes nommées qui n'en font peut-être qu'une
         self.close_noes: Dict[int, float] = {}
         self.ready = False
         self.dirty = True
@@ -159,6 +161,8 @@ class Account:
         same_name = lambda p: people[into[p]].name.casefold() == old[p].casefold()
         link["excluded"] = list(dict.fromkeys(into.get(p, p) for p in link["excluded"]
                                               if p not in into or same_name(p)))
+        pairs = ({into.get(p, p) for p in pair} for pair in self.saved["distinct"])
+        self.saved["distinct"] = [sorted(pair) for pair in pairs if len(pair) == 2]
         same: Dict[str, set] = {}
         for p, name in old.items():
             same.setdefault(name.casefold(), set()).add(into.get(p, p))
@@ -212,7 +216,12 @@ class Account:
             sure = dict(self.saved["sure"])
         found, fine = self.search(people, groups, vectors, named, sure)
         table = self.compare({**sample, **{p: spread(fine[p], PER_PERSON) for p in named}}, vectors, named, nameless)
+        shown = [p for p in named if not people[p].hidden]
+        twice = doubles.pairs({p: people[p].name for p in shown},
+                              {p: [vectors[f.id] for f in fine[p] if f.id in vectors] for p in shown},
+                              {p: {f.asset for f in fine[p]} for p in shown})
         with self.lock:
+            self.doubles = twice
             self.people, self.groups, self.vectors, self.fine = people, groups, vectors, fine
             # Répondu pendant la comparaison : ne pas le redemander.
             fresh = {f for f, name in self.saved["sure"].items() if sure.get(f) != name} | {
@@ -460,6 +469,21 @@ class Account:
             self.wake()
             log(f"retenue remise à zéro ({len(own)} réponses)")
             return {"said": f"C'est oublié : encore {learn.PERSON_YES} « Oui » avant l'automatique.", "undo": None}
+
+    def paired(self) -> List[doubles.Double]:
+        """Doublons à signaler : ni écartés par l'utilisateur, ni changés entre-temps."""
+        return [d for d in self.doubles if sorted((d.a, d.b)) not in self.saved["distinct"]
+                and all(p in self.people and self.people[p].name for p in (d.a, d.b))]
+
+    def set_distinct(self, a: str, b: str) -> Dict:
+        """Ce sont bien deux personnes : ne plus le signaler, même renommées."""
+        with self.lock:
+            pair = next((d for d in self.paired() if {d.a, d.b} == {a, b}), None)
+            if not pair:
+                raise UserError("Ces deux personnes ont changé dans Immich entre-temps.")
+            self.saved["distinct"].append(sorted((a, b)))
+            self.save()
+            return {"said": f"Noté : {self.people[a].name} et {self.people[b].name} sont deux personnes.", "undo": None}
 
     def ignored(self) -> List[str]:
         """Groupes ignorés qui existent encore, sans nom, les derniers d'abord."""
@@ -825,6 +849,10 @@ class Account:
                               "you": sum(a["done"] == "merge" and not a["auto"] and not a["undone"] for a in answers)},
                     "autos": [{**show(a), "new": a["id"] > seen} for a in kept[:40]],
                     "unseen": sum(a["id"] > seen for a in kept),
+                    "doubles": [{"name": d.name, "people": [
+                        {"id": p, "name": self.people[p].name, "count": len(self.groups.get(p, ())),
+                         "sample": [f.id for f in spread(self.fine.get(p, []), 2)]} for p in (d.a, d.b)]}
+                        for d in self.paired()[:5]],
                     "ignored": {"count": len(ignored), "groups": [
                         {"group": g, "count": len(self.groups[g]), "sample": [f.id for f in spread(self.groups[g], 4)]}
                         for g in ignored[:40]]},
@@ -925,6 +953,7 @@ POST = {
     "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
     "/api/seen": lambda a, b: a.set_seen(b.get("last")),
     "/api/restore": lambda a, b: a.restore(str(b.get("group"))),
+    "/api/distinct": lambda a, b: a.set_distinct(str(b.get("a")), str(b.get("b"))),
     "/api/forgive": lambda a, b: a.forgive(str(b.get("name") or ""), b.get("moved") is True),
     "/api/refresh": lambda a, b: a.look_again(),
     "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
@@ -1127,6 +1156,7 @@ def selftest() -> None:
     strays.selftest()
     frigate.selftest()
     link.selftest()
+    doubles.selftest()
     assert spread(list(range(10)), 4) == [0, 3, 6, 9] and spread([1], 4) == [1]
     with tempfile.TemporaryDirectory() as tmp:
         CONFIG_DIR = Path(tmp)

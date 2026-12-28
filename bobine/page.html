@@ -1292,6 +1292,11 @@ dialog::backdrop {
 .immich-link { color: var(--soft); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; }
 .immich-link:hover { color: var(--acc); text-decoration: underline; }
 
+.double-row { flex-wrap: wrap; gap: 12px 22px; }
+.double-side { display: flex; align-items: center; gap: 10px; flex: 1 1 170px; min-width: 0; }
+.double-side > span:last-child { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.double-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; flex: 1 1 100%; }
+
 .confirm-text { margin: 0 0 18px; color: var(--soft); font-size: 14.5px; }
 
 .shortcut-list {
@@ -1518,6 +1523,12 @@ dialog::backdrop {
             </div>
           </div>
           <div id="statsGrid" class="stats-grid"></div>
+        </section>
+
+        <section id="doubleBox" class="history-section" hidden>
+          <div class="section-head"><h3>Peut-être la même personne</h3></div>
+          <p class="fold-note">Si c'est le cas, réunis-les dans Immich : Bobine ne le fait jamais.</p>
+          <div id="doubles" class="card card-subtle list-card"></div>
         </section>
 
         <section id="autoBox" class="history-section" hidden>
@@ -2346,6 +2357,18 @@ function draw() {
   if (!autoExpanded && data.unseen > news.length) $("autoMoreBtn").textContent = "Voir plus";
 
   const {count, groups} = data.ignored;        // le dépliant lui-même n'est jamais refait : il reste ouvert
+  $("doubleBox").hidden = !data.doubles.length;
+  $("doubles").replaceChildren(...data.doubles.map((d) => {
+    const [a, b] = d.people, btn = el("button", {type: "button", className: "b sm", textContent: "Ce sont deux personnes"});
+    btn.addEventListener("click", () => act("/api/distinct", {a: a.id, b: b.id}));
+    const side = (p) => el("span", {className: "double-side"},
+      el("span", {className: "mini-stack"}, ...p.sample.map((f) => faceButton(f, p.name, "mini-btn"))),
+      el("span", {}, el("b", {textContent: p.name}), el("span", {className: "row-date", textContent: plural(p.count, "visage", "visages")}),
+        ...(immichLink("/people/" + p.id) ? [el("a", {className: "immich-link", href: immichLink("/people/" + p.id), target: "_blank", rel: "noopener noreferrer", textContent: "Immich ↗"})] : [])));
+    return el("div", {className: "row double-row"}, side(a), side(b),
+      el("div", {className: "double-end"}, el("span", {className: "row-date", textContent: d.name ? "Presque le même nom" : "Visages très proches"}), btn));
+  }));
+
   $("ignoredBox").hidden = !count;
   $("ignoredCount").textContent = String(count);
   $("ignored").replaceChildren(...groups.map((g) => {

@@ -26,6 +26,7 @@ def run() -> None:
     test_others()
     test_account()
     test_excluded()
+    test_doubles()
 
 
 def test_page() -> None:
@@ -409,6 +410,46 @@ def test_excluded() -> None:
         del fake.people[user][p_zoe]
         account.refresh()
         assert link.data["excluded"] == [twin]
+
+
+def test_doubles() -> None:
+    """Doublons de personnes : signalés, jamais réunis ; « ce sont deux personnes » est retenu."""
+    fake = FakeImmich()
+    user, lea = fake.user("a@b.c"), fake.look()
+    one, two = fake.group(user, "Léa", lea, 9, .3), fake.group(user, "Mimi", lea, 6, .3)
+    old = fake.group(user, "Zoé", fake.look(), 5, .3)
+    fake.group(user, "Tom", fake.look(), 9, .3)
+    with tempfile.TemporaryDirectory() as tmp, fake.patched(), mock.patch.object(app, "CONFIG_DIR", Path(tmp)), \
+            mock.patch.object(app, "log"):
+        account = Account(user)
+        account.saved["key"] = user
+
+        def shown() -> list:
+            account.refresh()
+            return [{p["id"] for p in d["people"]} for d in account.state()["doubles"]]
+
+        before = {f: g for f, (g, _) in fake.faces.items()}
+        assert shown() == [{one, two}] and account.lessons() == []
+        assert _refused(lambda: account.set_distinct(one, old)) and _refused(lambda: account.set_distinct(one, one))
+        account.set_distinct(two, one)
+        assert shown() == [] == Account(user).state()["doubles"] and {f: g for f, (g, _) in fake.faces.items()} == before
+        # Le choix suit la personne : renommée, puis réunie à une autre dans Immich.
+        fake.people[user][two] = fake.people[user][two]._replace(name="Lea")
+        assert shown() == []
+        new = fake.group(user, "Lea", lea, 9, .3)
+        assert {one, new} in shown()
+        account.set_distinct(one, new)
+        for f in fake.inside(one):
+            fake.faces[f][0] = new
+        del fake.people[user][one]
+        shown()
+        assert account.saved["distinct"] == [sorted((two, new))]        # plus de paire avec elle-même
+        # Jamais une photo de plus qu'une seule où elles sont ensemble.
+        account.saved["distinct"] = []
+        assert shown() == [{two, new}]
+        for f, g in zip(fake.inside(two)[:2], fake.inside(new)):
+            fake.faces[f][1] = fake.faces[g][1]
+        assert shown() == []
 
 
 def _refused(run) -> bool:

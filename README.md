@@ -41,6 +41,10 @@ dans Immich.
 
 - **[Frigate](https://frigate.video) suit**, si tu le relies (ci-dessous).
 
+- **Deux fiches pour la même personne** (« Lea » et « Léa », ou des visages
+  très proches) sont signalées, avec un lien pour les réunir dans Immich. Elle
+  ne le fait jamais elle-même.
+
 Nomme aussi les proches qui se ressemblent (cousins, parents) : un sosie resté
 sans nom est la seule confusion qu'elle ne peut pas deviner.
 
