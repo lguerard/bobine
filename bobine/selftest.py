@@ -15,7 +15,7 @@ import numpy as np
 
 from bobine import app, immich, learn
 from bobine.app import Account
-from bobine.fake import FakeImmich
+from bobine.fake import FakeFrigate, FakeImmich
 from bobine.link import UserError
 from bobine.strays import spread
 
@@ -25,6 +25,7 @@ def run() -> None:
     test_public_url()
     test_others()
     test_account()
+    test_excluded()
 
 
 def test_page() -> None:
@@ -291,3 +292,116 @@ def test_http(user: str, face: str, foreign: str, group: str) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_excluded() -> None:
+    """Écarter quelqu'un de Frigate : seules les photos envoyées par Bobine en partent."""
+    fake, cams = FakeImmich(), FakeFrigate()
+    user = fake.user("a@b.c")
+    lea, tom = fake.look(), fake.look()
+    p_lea, p_tom = fake.group(user, "Léa", lea, 12, .3), fake.group(user, "Tom", tom, 12, .3)
+    with tempfile.TemporaryDirectory() as tmp, fake.patched(), cams.patched(), \
+            mock.patch.object(app, "CONFIG_DIR", Path(tmp)), mock.patch.object(app, "log"), \
+            mock.patch.dict(app._accounts, clear=True):
+        account = Account(user)
+        account.saved["key"] = user
+        app._accounts[user] = account
+        link = account.link
+        link.switch(True)
+        account.refresh()
+        account.dirty = False
+        mine = [cams.add("Léa", lea), cams.add("Léa", lea, "Léa-1800000000.5.webp")]    # par l'utilisateur, par une caméra
+        link.work()
+        files = lambda name: set(cams.library.get(name, ()))
+        ours = files("Léa") - set(mine)
+        assert not link.error and len(files("Tom")) == 4 and ours and len(ours) == 3    # la photo ajoutée compte
+        # Celle de l'utilisateur est retrouvée dans Immich et suivie, sans devenir « envoyée par Bobine ».
+        assert {e["file"] for e in link.data["sent"].values() if e.get("ours")} == ours | files("Tom")
+        assert mine[0] in {e["file"] for e in link.data["sent"].values()}
+        said = {p["name"]: p for p in link.choice()["people"]}
+        assert (said["Léa"]["ours"], said["Léa"]["rest"], said["Léa"]["on"]) == (3, 2, True)
+        assert _refused(lambda: link.include("personne", False))
+        event = cams.seen("lea", lea)
+        link.work()
+        assert [q.guess for q in link.questions] == ["léa"]
+        # Écartée, avec un arrêt de Frigate au milieu : repris au passage suivant.
+        link.include("léa", False)
+        assert link.questions == []                      # et pas « Est-ce Tom ? »
+        cams.down = True
+        link.work()
+        assert link.error and files("Léa") == set(mine) | ours and len(link.data["excluded"]) == 1
+        cams.down, before = False, files("Tom")
+        for _ in range(3):
+            link.work()
+        assert not link.error and files("Léa") == set(mine) and files("Tom") == before
+        assert "léa" not in link.data["off"] and link.data["refused"] == [] and link.questions == []
+        assert not link.choice()["people"][0]["on"] or not link.choice()["people"][1]["on"]
+        assert not any("Léa" in a or "L%C3%A9a" in a for a in cams.asked[-3:] if a.startswith("POST"))
+        # Retirées de Frigate par Bobine, arrêtée avant de le noter : ce n'est pas l'utilisateur qui les refuse.
+        link.include("tom", False)
+        spare = dict(link.data["sent"])
+        link.work()
+        assert not files("Tom")
+        link.data["sent"].update(spare)
+        link.work()
+        assert link.data["off"] == link.data["refused"] == []
+        link.include("tom", True)
+        link.work()
+        assert files("Tom")
+        # Son sosie n'est pas proposé ; la nommer ailleurs ne la remet pas dans Frigate.
+        twin = lea + .8 * fake.look()
+        p_zoe = fake.group(user, "Zoé", twin / np.linalg.norm(twin), 12, .3)
+        cams.seen("vague", fake.look())
+        account.refresh()
+        account.dirty = False
+        link.work()
+        assert len(files("Zoé")) == 4 and [q.guess for q in link.questions] == [""]     # nouvelle : envoyée d'office
+        done = link.answer(link.questions[0].id, "", "other", "Léa")
+        assert files("Léa") == set(mine) and len(link.data["excluded"]) == 1 and link.questions == []
+        link.undo(done["undo"])
+        assert len(link.questions) == 1
+        # Renommée : toujours écartée. Réunie à une autre : celle-ci reste dans Frigate.
+        fake.people[user][p_lea] = fake.people[user][p_lea]._replace(name="Léa M")
+        account.refresh()
+        assert link.barred() == {"léa m"}
+        fake.people[user][p_lea] = fake.people[user][p_lea]._replace(name="Léa")
+        account.refresh()
+        account.dirty = False
+        assert _refused(lambda: link.include("léa m", True))
+        link.include("léa", True)
+        link.work()
+        assert set(mine) < files("Léa") and link.data["excluded"] == []
+        link.include("tom", False)
+        for f in fake.inside(p_tom):
+            fake.faces[f][0] = p_zoe
+        del fake.people[user][p_tom]
+        account.refresh()
+        assert link.data["excluded"] == [] and link.barred() == set()
+        # Dossier fait d'images de l'utilisateur, dont l'origine n'est pas notée : intact.
+        for e in link.data["sent"].values():
+            e.pop("ours", None)
+        first = next(f for f in files("Zoé") if "_" in f)                           # et même en double
+        cams.library["Zoé"]["Zoé_1800000000.7.webp"] = cams.library["Zoé"][first]
+        kept = files("Zoé")
+        link.include("zoé", False)
+        account.dirty = False
+        link.work()
+        link.work()
+        assert not link.error and files("Zoé") >= kept and event
+        # Son homonyme est la même personne : la réunir à lui la garde écartée.
+        twin = fake.group(user, "Zoé", twin, 9, .3)
+        account.refresh()
+        assert link.barred() == {"zoé"}
+        for f in fake.inside(p_zoe):
+            fake.faces[f][0] = twin
+        del fake.people[user][p_zoe]
+        account.refresh()
+        assert link.data["excluded"] == [twin]
+
+
+def _refused(run) -> bool:
+    try:
+        run()
+    except UserError:
+        return True
+    return False

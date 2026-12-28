@@ -1,16 +1,18 @@
-"""Un petit Immich en mémoire, pour --selftest : ses réponses d'API (``call``)
-et ce que Bobine lit dans sa base. Le reste d'immich.py est le vrai code."""
+"""Un petit Immich et un petit Frigate en mémoire, pour --selftest : leurs réponses d'API (``call``)
+et ce que Bobine lit dans sa base. Le reste d'immich.py et de frigate.py est
+le vrai code."""
 
 import contextlib
 import io
 import json
+import urllib.parse
 from typing import Dict, List, Optional
 from unittest import mock
 
 import numpy as np
 from PIL import Image
 
-from bobine import immich
+from bobine import frigate, immich
 
 
 def uuid(n: int) -> str:
@@ -139,3 +141,70 @@ class FakeImmich:
             photo_info=lambda db, ids: {f: (.3, 1.7e9 + 86400 * 60 * int(f[:8], 16)) for f in ids},
             photo_time=lambda db, asset: 1.7e9 + 86400 * 60 * int(asset[:8], 16) % 1e8,
             face_model=lambda db: "buffalo_l")
+
+
+class FakeFrigate:
+    def __init__(self) -> None:
+        self.library: Dict[str, Dict[str, bytes]] = {frigate.TRAIN: {}}
+        self.vectors: Dict[bytes, np.ndarray] = {}      # image -> empreinte
+        self.cameras: Dict[str, str] = {}               # passage -> caméra
+        self.asked: List[str] = []                      # demandes reçues
+        self.clock, self.down = 1.8e9, False
+
+    def add(self, folder: str, vector: np.ndarray, file="") -> str:
+        """Image arrivée là sans Bobine ; ``file`` vide : photo ajoutée à la main."""
+        self.clock += 1
+        raw, file = f"image {self.clock}".encode(), file or f"{folder}_{self.clock}.webp"
+        self.library.setdefault(folder, {})[file], self.vectors[raw] = raw, vector
+        return file
+
+    def seen(self, event: str, vector: np.ndarray, name="unknown", score=0.0, camera="") -> str:
+        """Visage vu par une caméra."""
+        self.clock += 1
+        event = f"{self.clock}-{event}"
+        if camera:
+            self.cameras[event] = camera
+        self.add(frigate.TRAIN, vector, f"{event}-{self.clock}-{name}-{score}.webp")
+        return event
+
+    def request(self, method: str, url: str, data: Optional[bytes] = None, ctype="application/json",
+                timeout=60) -> bytes:
+        self.asked.append(f"{method} {url}")
+        if self.down:
+            raise frigate.FrigateError("ne répond pas")
+        parts = urllib.parse.urlsplit(url)
+        _, *path = [urllib.parse.unquote(p) for p in parts.path.split("/")]
+        body = json.loads(data) if data and ctype == "application/json" else {}
+        lib = self.library
+        if path == ["api", "faces"]:
+            return json.dumps({k: list(v) for k, v in lib.items()}).encode()
+        if path == ["api", "event_ids"]:
+            ids = urllib.parse.parse_qs(parts.query)["ids"][0].split(",")
+            return json.dumps([{"id": i, "camera": self.cameras[i]} for i in ids if i in self.cameras]).encode()
+        if path[0] == "clips":
+            if path[3] not in lib.get(path[2], {}):
+                raise frigate.FrigateError("refus 404")
+            return lib[path[2]][path[3]]
+        self.clock += 1
+        name, act = path[-2], path[-1]
+        if act == "register":
+            lib.setdefault(name, {})[f"{name}_{self.clock}.webp"] = data.split(b"\r\n\r\n", 1)[1].rsplit(b"\r\n--", 1)[0]
+        elif act in ("classify", "reclassify"):
+            old, file, new = (frigate.TRAIN, body["training_file"], name) if act == "classify" \
+                else (name, body["id"], body["new_name"])
+            lib.setdefault(new, {})[f"{new}-{self.clock}.webp"] = lib[old].pop(file)
+        elif act == "rename":
+            lib[body["new_name"]] = lib.pop(name)
+        elif act == "delete":
+            for file in body["ids"]:
+                lib.get(name, {}).pop(file, None)
+        for empty in [k for k, v in lib.items() if not v and k != frigate.TRAIN]:
+            del lib[empty]                              # comme Frigate
+        return b"{}"
+
+    def look(self, raw: bytes, model: str) -> frigate.Look:
+        return frigate.Look(self.vectors.get(raw), 120)
+
+    def patched(self):
+        return mock.patch.multiple(frigate, URL="http://frigate:5000", request=self.request, look=self.look,
+                                   saturation=lambda img: 1.0)

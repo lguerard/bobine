@@ -155,6 +155,10 @@ class Account:
             votes = Counter(home[f] for f in faces if f in home and people[home[f]].name)
             if votes and 2 * max(votes.values()) > len(faces):
                 into[p] = max(votes, key=votes.get)
+        link = self.link.data
+        same_name = lambda p: people[into[p]].name.casefold() == old[p].casefold()
+        link["excluded"] = list(dict.fromkeys(into.get(p, p) for p in link["excluded"]
+                                              if p not in into or same_name(p)))
         same: Dict[str, set] = {}
         for p, name in old.items():
             same.setdefault(name.casefold(), set()).add(into.get(p, p))
@@ -908,7 +912,8 @@ def linked(action, claim=None):
 
 
 # Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
-GET = {"/api/state": lambda a, q: a.state(q.get("person", "")), "/api/learning": lambda a, q: a.learning()}
+GET = {"/api/state": lambda a, q: a.state(q.get("person", "")), "/api/learning": lambda a, q: a.learning(),
+       "/api/frigate/people": linked(lambda a, q: a.link.choice())}
 GET_FACE = {                                   # suivi d'un visage du compte : (clé, visage, photo) -> réponse
     "/face/": immich.face_image,
     "/photo/": lambda key, face, asset: immich.preview(key, asset),
@@ -927,6 +932,8 @@ POST = {
     "/api/frigate/answer": linked(lambda a, b: a.link.answer(
         str(b.get("id")), str(b.get("guess") or ""), str(b.get("kind")), b.get("name"))),
     "/api/frigate/undo": linked(lambda a, b: a.link.undo(int(b.get("id") or 0))),
+    "/api/frigate/include": linked(lambda a, b: a.link.include(str(b.get("key")), b.get("on") is True)),
+    "/api/frigate/sync": linked(lambda a, b: a.link.sync()),
     "/api/frigate/back": linked(lambda a, b: a.link.put_back(str(b.get("key")))),
 }
 

@@ -85,6 +85,9 @@ lien, pour un seul compte Immich.
   seule à Frigate. Ces images n'entrent pas dans ta photothèque.
 - **Photos déjà dans Frigate** qui ressemblent à quelqu'un d'autre : elle
   demande avant d'y toucher.
+- **Personnes à écarter** : une connaissance de passage peut rester hors de
+  Frigate. Bobine y retire alors les photos qu'elle a envoyées, et seulement
+  elles : tes images de caméra et tes propres photos restent.
 - Une personne supprimée dans Frigate n'y est pas remise, sauf avec
   « Remettre ».
 

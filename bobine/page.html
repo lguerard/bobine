@@ -1148,7 +1148,7 @@ kbd {
 .learn-line b { color: var(--ink); font-weight: 650; }
 #learn .row { flex-wrap: wrap; }
 #learn .row-body { flex: 1 1 190px; }
-#learn { max-height: 60vh; overflow-y: auto; }
+#learn, .scroll { max-height: 60vh; overflow-y: auto; }
 .fold[open] > summary::after { transform: rotate(90deg); }
 
 /* Footer */
@@ -1477,6 +1477,11 @@ dialog::backdrop {
 
       <div id="cameras" hidden>
         <section id="camLink" class="card card-subtle auto-card" aria-label="Lien Frigate"></section>
+        <details id="camPeopleBox" class="history-section fold" hidden>
+          <summary>Personnes envoyées à Frigate <span id="camPeopleCount" class="count-pill"></span></summary>
+          <p class="fold-note">Une personne écartée n'est plus envoyée à Frigate, et ses visages de caméra ne sont plus proposés. Les nouvelles personnes sont envoyées d'office.</p>
+          <div id="camPeople" class="card card-subtle list-card scroll"></div>
+        </details>
         <section id="camRecentBox" class="history-section" hidden>
           <div class="section-head">
             <h3>Tes dernières réponses <span id="camRecentCount" class="count-pill"></span></h3>
@@ -2117,9 +2122,15 @@ function drawCameras(f) {
     }
     const stopBtn = el("button", {type: "button", className: "b quiet", textContent: "Couper le lien"});
     stopBtn.addEventListener("click", () => set(false));
-    nodes.push(el("div", {className: "cam-link-actions"}, stopBtn));
+    const syncBtn = el("button", {type: "button", className: "b sm", textContent: "Resynchroniser maintenant"});
+    syncBtn.addEventListener("click", () => act("/api/frigate/sync", {}));
+    syncBtn.disabled = f.working;
+    nodes.push(el("div", {className: "cam-link-actions"}, syncBtn, stopBtn));
   }
   $("camLink").replaceChildren(...nodes);
+  $("camPeopleBox").hidden = !f.on;
+  $("camPeopleCount").hidden = !f.excluded;
+  $("camPeopleCount").textContent = plural(f.excluded, "écartée", "écartées");
 
   const camRecent = (f.on && f.recent) ? f.recent : [];
   $("camRecentBox").hidden = !camRecent.length;
@@ -2134,6 +2145,28 @@ function drawCameras(f) {
       el("div", {className: "row-body"},
         el("div", {className: "row-title", textContent: l.text ? l.text[0].toUpperCase() + l.text.slice(1) : ""}),
         el("span", {className: "row-date", textContent: formatTime(l.at)})))));
+}
+
+async function loadCamPeople() {
+  if (!$("camPeopleBox").open || !data.frigate || !data.frigate.on) return;
+  const {people} = await call("/api/frigate/people");
+  $("camPeople").replaceChildren(...people.sort((a, b) => a.on - b.on || a.name.localeCompare(b.name, "fr")).map((p) => {
+    const btn = el("button", {type: "button", className: "b sm", textContent: p.on ? "Écarter" : "Remettre"});
+    btn.addEventListener("click", () => include(p));
+    return el("div", {className: "row"}, portrait(p),
+      el("div", {className: "row-body"}, el("div", {className: "row-title"}, p.name,
+        ...(p.on ? [] : [el("span", {className: "tag", textContent: "Écartée"})])),
+        el("span", {className: "row-date", textContent: plural(p.ours + p.rest, "image", "images") + " dans Frigate"})), btn);
+  }));
+}
+
+async function include(p) {
+  const kept = p.rest ? " " + plural(p.rest, "autre image reste", "autres images restent")
+    + " dans Frigate (images de caméra, photos que tu as ajoutées ou dont Bobine ignore l'origine) : il pourra encore la reconnaître. À supprimer dans Frigate si tu n'en veux plus." : "";
+  if (p.on && !await confirmBox("Écarter " + p.name + " de Frigate ?",
+    (p.ours ? "Bobine retire de Frigate " + plural(p.ours, "photo qu'elle y a envoyée", "photos qu'elle y a envoyées") + ", et n'en envoie plus."
+      : "Bobine ne lui enverra plus ses photos.") + kept + " Rien ne change dans Immich.", "Écarter")) return;
+  act("/api/frigate/include", {key: p.key, on: !p.on});
 }
 
 function historyRow(a, buttonLabel, undoPath = "/api/undo", customLabel = "") {
@@ -2398,7 +2431,8 @@ async function load() {
   $("login").hidden = true;
   $("app").hidden = false;
   draw();
-  loadLearning().catch(() => {});              // un panneau, pas l'essentiel
+  loadLearning().catch(() => {});              // des panneaux, pas l'essentiel
+  loadCamPeople().catch(() => {});
   if (data.working) again(2500);
   else if (data.frigate && data.frigate.working) again(5000);
   else if (data.error) again(30000);
@@ -2408,6 +2442,7 @@ $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
 $("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
 $("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
 $("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("camPeopleBox").addEventListener("toggle", () => loadCamPeople().catch(fail));
 $("learnBox").addEventListener("toggle", () => loadLearning().catch(fail));
 $("who").addEventListener("change", () => setWho($("who").value));
 $("seenBtn").addEventListener("click", () => act("/api/seen", {last: data.autos[0].id}));

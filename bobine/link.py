@@ -43,7 +43,8 @@ EACH = 2                   # images apprises par passage devant la caméra
 FRESH = 300                # page ouverte : regarder les caméras au plus toutes les 5 min
 UPLOAD = re.compile(r"_\d+(\.\d+)?\.webp$")   # envoyée ; « - » : venue d'une caméra ou déplacée
 NEW = {"on": False, "sent": {}, "names": {}, "refused": [], "off": [], "fine": [], "done": {}, "no": {},
-       "strangers": [], "taught": [], "next": 1, "log": []}
+       "strangers": [], "taught": [], "next": 1, "log": [],
+       "excluded": []}         # personnes d'Immich que Frigate ne doit pas connaître
 
 
 class UserError(Exception):
@@ -157,6 +158,12 @@ class Link:
             if e.get("person") == a and not kept:
                 e["person"] = b
 
+    def barred(self) -> set:
+        """Clés des personnes écartées de Frigate : connues de Bobine, mais ni
+        envoyées ni demandées. Deux homonymes sont une seule personne."""
+        gone = set(self.data["excluded"])
+        return {key(p.name) for p in self.account.people.values() if p.id in gone and key(p.name)}
+
     def folder(self, k: str) -> str:
         """Dossier de Frigate pour cette clé ; "" : pas encore."""
         same = [f for f in self.library if f != TRAIN and key(f) == k]
@@ -184,6 +191,9 @@ class Link:
                 self.reload()
                 if not self.interrupted():
                     self.from_frigate()
+            if not self.interrupted():
+                self.withdraw()
+            with self.lock:
                 if not self.interrupted():     # sinon, ce qu'on sait d'Immich est périmé
                     self.correct()
                 self.account.save()
@@ -225,6 +235,9 @@ class Link:
                     if other["folder"] == e["folder"] and where.get(other["file"]) == new and other is not e:
                         other["folder"] = new
                 e["folder"] = new
+        for face in self.unwanted():           # retirée par Bobine, arrêtée avant de le noter
+            if sent[face]["file"] not in where:
+                del sent[face]
         missing = [face for face, e in sent.items() if e["file"] not in where]
         if not missing:
             return
@@ -250,7 +263,7 @@ class Link:
             if not owner or not target:        # personne connue de Frigate seul
                 self.data["refused"].append(face)
                 continue
-            sent[face] = {"folder": folder, "file": file, "sha": e["sha"]}
+            sent[face] = {**e, "folder": folder, "file": file}
             if key(owner.name) == key(folder):
                 continue
             try:                               # visible et annulable dans « Tes dernières réponses »
@@ -272,6 +285,38 @@ class Link:
             self.data["names"][p.id] = new
             self.say(f"{p.name} renommé en {name} dans Frigate : fait aussi dans Immich")
             self.account.wake()
+
+    def unwanted(self) -> List[str]:
+        """Photos suivies dans Frigate, de personnes écartées."""
+        gone, people = self.barred(), self.account.people
+        if not gone:
+            return []
+        group = {f.id: g for g, fs in self.account.groups.items() for f in fs}
+        return [face for face, e in self.data["sent"].items()
+                if key(people[group[face]].name if group.get(face) in people else e["folder"]) in gone]
+
+    def withdraw(self) -> None:
+        """Retirer de Frigate les photos envoyées par Bobine d'une personne
+        écartée. Rien d'autre : ni image de caméra, ni photo ajoutée à la main,
+        ni photo retrouvée là sans preuve de son origine (pas de « ours »)."""
+        sent, todo = self.data["sent"], {}
+        with self.lock:
+            for face in self.unwanted():
+                e = sent[face]
+                if e.get("ours") and e["file"] in self.library.get(e["folder"], ()):
+                    todo.setdefault(e["folder"], {})[face] = e["file"]
+        for folder, files in todo.items():
+            frigate.delete(folder, list(files.values()))
+            with self.lock:
+                for face, file in files.items():
+                    if sent.get(face, {}).get("file") == file:
+                        del sent[face]
+                self.library[folder] = [f for f in self.library.get(folder, []) if f not in files.values()]
+                if not self.library[folder]:
+                    del self.library[folder]
+                s = "s" if len(files) > 1 else ""
+                self.say(f"{len(files)} photo{s} de {folder} retirée{s} : personne écartée")
+                self.account.save()
 
     def correct(self) -> None:
         """Ce qui a changé dans Immich, pour les photos déjà envoyées."""
@@ -297,6 +342,7 @@ class Link:
         group = {f.id: g for g, fs in self.account.groups.items() for f in fs}
         doubted = {f for s in self.account.strays for f in s.faces}
         fine = {f.id for fs in self.account.fine.values() for f in fs}
+        unwanted = set(self.unwanted())
         for face, e in list(sent.items()):
             k, now = key(e["folder"]), people.get(group.get(face, ""))
             if not now:                        # photo supprimée, ou visages d'Immich refaits
@@ -314,6 +360,8 @@ class Link:
                     continue
                 except FrigateError as exc:    # avant la 0.18 : retirée, puis renvoyée
                     self.account.log(f"Frigate : déplacement impossible ({exc})")
+            if face in unwanted:               # ce qui reste d'une personne écartée n'est pas à Bobine
+                continue
             frigate.delete(e["folder"], [e["file"]])
             del sent[face]
             self.say(f"photo retirée de {e['folder']}")
@@ -340,14 +388,14 @@ class Link:
             fine, sent = self.account.fine, self.data["sent"]
             doubted = {f for s in self.account.strays for f in s.faces}
             skip = doubted | set(sent) | set(self.data["refused"])
-            todo = []
+            todo, gone = [], self.barred()
             for k, same in persons.items():
                 there = self.folder(k)
                 files = self.library.get(there, [])
                 ours = {f: e["file"] for f, e in sent.items() if e["folder"] == there}
                 need = PHOTOS - len({f for f in files if UPLOAD.search(f)} | set(ours.values()))
                 faces = [f for p in same for f in fine.get(p.id, []) if f.id not in skip]
-                if need > 0 and faces and k not in self.data["off"]:
+                if need > 0 and faces and k not in self.data["off"] and k not in gone:
                     todo.append((k, need, faces, list(ours)))
         if not todo:
             return
@@ -383,7 +431,7 @@ class Link:
             raw = None
         with self.lock:
             persons = self.persons()
-            if k not in persons:
+            if k not in persons or k in self.barred():
                 return False
             folder = self.folder(k) or frigate.folder_name(persons[k][0].name)
             try:
@@ -402,7 +450,8 @@ class Link:
                 return False
             self.library.setdefault(folder, []).append(file)
             stored = frigate.image(folder, file)
-            self.data["sent"][face.id] = {"folder": folder, "file": file, "sha": hashlib.sha256(stored).hexdigest()}
+            self.data["sent"][face.id] = {"folder": folder, "file": file, "sha": hashlib.sha256(stored).hexdigest(),
+                                          "ours": True}        # envoyée par Bobine : elle peut la retirer
             for p in persons[k]:
                 self.data["names"][p.id] = folder
             self.account.save()
@@ -466,8 +515,8 @@ class Link:
         """Photos envoyées sans que Bobine l'ait noté (ancien script, arrêt au
         milieu) : retrouver leur visage dans Immich, pour qu'elles suivent les
         corrections, et retirer les copies exactes."""
-        sent, vectors, persons = self.data["sent"], self.account.vectors, self.persons()
-        for folder in [f for f in self.library if f != TRAIN]:
+        sent, vectors, persons, gone = self.data["sent"], self.account.vectors, self.persons(), self.barred()
+        for folder in [f for f in self.library if f != TRAIN and key(f) not in gone]:
             noted = {e["sha"] for e in sent.values() if e["folder"] == folder}
             copies = []
             for file in [f for f in self.own(folder) if UPLOAD.search(f) and f in self.shas]:
@@ -510,11 +559,12 @@ class Link:
 
     def others(self, near: List[Tuple[float, str]]) -> Tuple[str, ...]:
         """Personnes presque aussi ressemblantes que la première."""
-        return tuple(k for d, k in near[1:] if d <= min(GUESS, near[0][0] + ALSO) and k not in self.data["off"])[:2]
+        gone = self.barred().union(self.data["off"])
+        return tuple(k for d, k in near[1:] if d <= min(GUESS, near[0][0] + ALSO) and k not in gone)[:2]
 
     def ask_library(self, examples: Dict[str, np.ndarray]) -> List[Question]:
         """Images que Frigate range chez quelqu'un, et qui ressemblent à un autre."""
-        out = []
+        out, gone = [], self.barred()
         for folder in self.library:
             for file in self.own(folder) if folder != TRAIN else ():
                 v = self.seen(file)
@@ -524,7 +574,7 @@ class Link:
                 rest = examples[k][~np.all(examples[k] == v, axis=1)] if k in examples else np.empty((0, 1))
                 own = ranks(v, {k: rest})[0][0] if len(rest) else 2.0
                 near = ranks(v, {o: m for o, m in examples.items() if o != k})
-                if near and near[0][0] <= min(LIBRARY_FAR, own - LIBRARY_GAIN):
+                if near and near[0][0] <= min(LIBRARY_FAR, own - LIBRARY_GAIN) and near[0][1] not in gone:
                     out.append(Question(f"photo/{file}", folder, (file,), v, near[0][1], others=self.others(near)))
         return out
 
@@ -534,7 +584,7 @@ class Link:
             if s and s.event not in self.data["done"] and self.seen(s.file) is not None:
                 events.setdefault(s.event, []).append(s)
         strangers = np.stack([unpack(t) for t in self.data["strangers"]]) if self.data["strangers"] else None
-        clear, vague = [], []
+        clear, vague, gone = [], [], self.barred()
         for event in sorted(events, reverse=True):
             shots = sorted(events[event], key=lambda s: -self.looks[s.file].side)
             v = np.mean([self.seen(s.file) for s in shots], axis=0)
@@ -544,7 +594,8 @@ class Link:
             guess = near[0][1] if near and near[0][0] <= GUESS else ""
             if guess:
                 folder = self.folder(guess)
-                if guess in self.data["off"] or (top.score >= SURE and key(top.name) == guess) \
+                # Écartée n'est pas inconnue : ne pas proposer à sa place quelqu'un qui lui ressemble.
+                if guess in self.data["off"] or guess in gone or (top.score >= SURE and key(top.name) == guess) \
                         or sum(not UPLOAD.search(f) for f in self.own(folder)) >= CAMERA_MAX:
                     continue
             elif strangers is not None and float((strangers @ v).max()) >= 1 - STRANGER:
@@ -597,6 +648,11 @@ class Link:
             (data["fine"].append(event) if q.folder != TRAIN else data["done"].update({event: time.time()}))
             return "D'accord, je passe.", None
         if kind in ("yes", "other"):
+            if k in self.barred():             # répondre ne la remet pas dans Frigate
+                if q.folder != TRAIN:
+                    raise UserError(f"{name} est écartée de Frigate. Remets-la, ou retire cette image.")
+                data["done"][event] = time.time()
+                return f"Noté : {name}, écartée de Frigate.", self.note("known", name, event=event)
             folder = self.folder(k) or frigate.folder_name(name)
             data["off"] = [o for o in data["off"] if o != k]
             if q.folder != TRAIN:
@@ -650,7 +706,7 @@ class Link:
                 self.reload()
             except FrigateError as exc:
                 raise UserError(f"Frigate : {exc}.") from exc
-            if e["kind"] in ("learn", "unknown"):
+            if e["kind"] in ("learn", "unknown", "known"):
                 data["done"].pop(e["event"], None)
             if e["kind"] == "unknown":
                 data["strangers"] = [s for s in data["strangers"] if s != e["vector"]]
@@ -667,6 +723,31 @@ class Link:
             self.data["on"] = on
             self.again, self.error = True, ""
             self.account.save()
+
+    def include(self, k: str, on: bool) -> Dict:
+        """Synchroniser cette personne avec Frigate, ou l'en écarter."""
+        with self.lock:
+            same = [p.id for p in self.persons().get(k, ())]
+            if not same:
+                raise UserError("Cette personne n'est plus dans Immich.")
+            rest = [p for p in self.data["excluded"] if p not in same]
+            self.data["excluded"] = rest if on else rest + same
+            if on:
+                self.data["off"] = [o for o in self.data["off"] if o != k]
+            self.again = True
+            self.ask()
+            self.account.save()
+            self.account.nudge()
+            name = self.shown(k)
+            return {"said": f"{name} ira dans Frigate." if on else f"{name} n'ira plus dans Frigate.", "undo": None}
+
+    def sync(self) -> Dict:
+        with self.lock:
+            if self.working:
+                return {"said": "Une synchronisation est déjà en cours.", "undo": None}
+            self.again, self.error = True, ""
+            self.account.nudge()
+            return {"said": "Je resynchronise Frigate…", "undo": None}
 
     def put_back(self, k: str) -> None:
         with self.lock:
@@ -702,17 +783,35 @@ class Link:
                 "at": 0 if q.folder != TRAIN else float(q.id.split("/")[1].split("-")[0]),
                 "seen": self.shown(key(q.seen)) if key(q.seen) else "", "score": round(q.score * 100)}
 
+    def choice(self) -> Dict:
+        """Personnes d'Immich, envoyées à Frigate ou écartées. ``ours`` : ses
+        images que Bobine y a envoyées, retirées si on l'écarte ; ``rest`` : les autres."""
+        with self.lock:
+            gone, ours, count = self.barred(), {e["file"] for e in self.data["sent"].values() if e.get("ours")}, {}
+            for folder, files in self.library.items() if self.on else ():
+                if folder != TRAIN:
+                    mine, rest = count.get(key(folder), (0, 0))
+                    n = sum(f in ours for f in files)
+                    count[key(folder)] = mine + n, rest + len(files) - n
+            return {"people": [
+                {"key": k, "name": same[0].name, "on": k not in gone,
+                 "face": next((fs[-1].id for p in same if (fs := self.account.fine.get(p.id))), ""),
+                 "ours": count.get(k, (0, 0))[0], "rest": count.get(k, (0, 0))[1]}
+                for k, same in (self.persons() if self.on else {}).items()]}
+
     def state(self) -> Dict:
         if self.on and time.time() - self.looked > FRESH and not self.working:
             self.again = True
             self.account.nudge()
+        gone = self.barred()
         folders = {f: files for f, files in self.library.items() if f != TRAIN}
         return {"on": self.on, "working": self.on and (self.working or self.again), "error": self.error if self.on else "",
                 "people": len(folders), "photos": sum(map(len, folders.values())),
                 "left": len(self.questions) if self.on else 0,
                 "question": self.view(self.questions[0]) if self.on and self.questions else None,
                 "prefetch": self.account.images(map(self.view, self.questions[1:2])) if self.on else [],
-                "off": [{"key": k, "name": self.shown(k)} for k in self.data["off"]],
+                "off": [{"key": k, "name": self.shown(k)} for k in self.data["off"] if k not in gone],
+                "excluded": len(gone),
                 "log": self.data["log"][:-7:-1],
                 "recent": [{k: e[k] for k in ("id", "at", "label")} | {
                     "sample": [f"/camera/{frigate.quote(d, safe='')}/{f}" for f in e["files"][:2]
