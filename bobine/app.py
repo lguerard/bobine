@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -27,7 +28,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import psycopg
 
-from bobine import frigate, immich, learn, link, strays
+from bobine import doubles, frigate, immich, learn, link, notify, strays
 from bobine.immich import ImmichError
 from bobine.learn import Answer, Match
 from bobine.link import Link, UserError
@@ -37,7 +38,10 @@ CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", "/config"))
 PORT = int(os.environ.get("BOBINE_PORT") or 8103)
 VERSION = os.environ.get("BOBINE_VERSION") or "dev"
 SESSION_DAYS = 180
+COOKIE = "bobine={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}"
 REFRESH = 3600             # nouvelles photos, noms donnés dans Immich
+PAUSE = 10                 # entre deux analyses demandées à la main
+RETRY = 300                # après une erreur (base pas encore démarrée...)
 PER_GROUP = 12             # visages comparés par groupe sans nom
 PER_PERSON = 300           # et par personne, étalés dans le temps, sans les suspects
 LATER = 30 * 86400         # « je ne sais pas » : redemandé dans un mois
@@ -74,6 +78,9 @@ class Account:
         self.lock = threading.RLock()
         self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
                             "sure": None,      # visage confirmé -> nom, en minuscules
+                            "distinct": [],    # paires de personnes qui n'en sont pas une seule
+                            "seen": 0,         # dernier rangement automatique vérifié
+                            "names": None,     # personne -> son nom à la dernière lecture
                             "frigate": None}   # voir link.py
         if self.path.exists():
             self.saved.update(json.loads(self.path.read_text()))
@@ -84,6 +91,7 @@ class Account:
         self.unmatched: List[str] = []         # sans suggestion, les plus gros d'abord
         self.strays: List[Stray] = []          # rangés chez quelqu'un, sans doute à tort
         self.fine: Dict[str, List[immich.Face]] = {}   # visages non suspects de chaque personne
+        self.doubles: List[doubles.Double] = []    # personnes nommées qui n'en font peut-être qu'une
         self.close_noes: Dict[int, float] = {}
         self.ready = False
         self.dirty = True
@@ -104,7 +112,10 @@ class Account:
     # --- ce qui a été appris ---------------------------------------------------------
 
     def lessons(self, moved: bool = False) -> List[Answer]:
-        """Réponses qui comptent, pour les groupes sans nom ou (``moved``) pour
+        return [lesson for _, lesson in self.taught(moved)]
+
+    def taught(self, moved: bool) -> List[tuple]:
+        """(réponse, ce qu'elle apprend) : celles qui comptent, pour les groupes sans nom ou (``moved``) pour
         les visages mal rangés : les « oui » et « non » à une suggestion, et
         les fusions automatiques défaites. Une fusion automatique que personne
         n'a contestée n'est pas une preuve."""
@@ -118,18 +129,66 @@ class Account:
                 continue
             ok = a["ok"] and not a["undone"]
             distance = a["distance"] if ok else min(a["distance"], self.close_noes.get(a["id"], 9))
-            out.append(Answer(distance, a["name"].casefold(), ok))
+            out.append((a, Answer(distance, a["name"].casefold(), ok, a.get("forgiven", False))))
         return out
 
     def rejected(self) -> Dict[str, set]:
         out: Dict[str, set] = {}
         for a in self.saved["answers"]:
+            twins = [self.people[p].name for p in a.get("twins", ()) if p in self.people]
             if a.get("from"):
                 if a["done"] == "out" and not a["undone"]:       # sorti de chez cette personne
-                    out.setdefault(a["person"], set()).add(a["from_name"].casefold())
+                    out.setdefault(a["person"], set()).update(n.casefold() for n in [a["from_name"], *twins] if n)
             elif a["undone"] == a["ok"] and a["name"] and (a["auto"] or not a["undone"]):
-                out.setdefault(a["group"], set()).add(a["name"].casefold())
+                out.setdefault(a["group"], set()).update(n.casefold() for n in [a["name"], *twins] if n)
         return out
+
+    def follow(self, people: Dict[str, immich.Person], groups: Dict[str, List[immich.Face]]) -> None:
+        """Personnes renommées ou réunies dans Immich, même pendant un arrêt :
+        les réponses et les visages confirmés suivent l'identifiant, pas le nom."""
+        answers, old = self.saved["answers"], self.saved["names"]
+        if old is None:                        # réponses d'avant : le nom noté avec chacune
+            old = {a[p]: a[n] for a in answers for p, n in (("person", "name"), ("from", "from_name")) if a.get(n)}
+        home, into = {f.id: g for g, fs in groups.items() for f in fs}, {}
+        for p in set(old) - set(people):       # réunie avec une autre : là où sont ses visages
+            faces = [f.id for f in self.groups.get(p, ())] \
+                or [f for a in answers if a["person"] == p and a["ok"] and not a["undone"] for f in a["faces"]] \
+                or [f for f, name in (self.saved["sure"] or {}).items() if name == old[p].casefold()]
+            votes = Counter(home[f] for f in faces if f in home and people[home[f]].name)
+            if votes and 2 * max(votes.values()) > len(faces):
+                into[p] = max(votes, key=votes.get)
+        link = self.link.data
+        same_name = lambda p: people[into[p]].name.casefold() == old[p].casefold()
+        link["excluded"] = list(dict.fromkeys(into.get(p, p) for p in link["excluded"]
+                                              if p not in into or same_name(p)))
+        pairs = ({into.get(p, p) for p in pair} for pair in self.saved["distinct"])
+        self.saved["distinct"] = [sorted(pair) for pair in pairs if len(pair) == 2]
+        same: Dict[str, set] = {}
+        for p, name in old.items():
+            same.setdefault(name.casefold(), set()).add(into.get(p, p))
+        for a in answers:
+            for who, label in (("person", "name"), ("from", "from_name")):
+                p = into.get(a.get(who), a.get(who))
+                if not a.get(label) or p not in people:
+                    continue
+                a[who], name = p, people[p].name
+                if not name:
+                    continue
+                # Deux personnes du même nom, puis plus : la réponse valait pour les deux.
+                twins = {t for t in same.get(a[label].casefold(), ()) if t in people
+                         and people[t].name.casefold() != name.casefold()}
+                if twins:
+                    a["twins"] = sorted(twins | set(a.get("twins", ())))
+                a[label] = name
+        for p, name in old.items():
+            now = people.get(into.get(p, p))
+            if now and now.name:
+                self.follow_name(groups.get(now.id, []), name, now.name)
+                self.link.follow_name(name, now.name, people, p in into)
+        names = {**{p: n for p, n in old.items() if p in people}, **{p: x.name for p, x in people.items() if x.name}}
+        if names != self.saved["names"]:
+            self.saved["names"] = names
+            self.save()
 
     # --- comparaison ---------------------------------------------------------------------
 
@@ -148,9 +207,7 @@ class Account:
         named = [g for g in sample if people[g].name and any(f.id in vectors for f in sample[g])]
         nameless = [g for g in sample if not people[g].name and any(f.id in vectors for f in sample[g])]
         with self.lock:
-            for p, person in people.items():   # renommée dans Immich
-                if p in self.people and person.name:
-                    self.follow_name(groups.get(p, []), self.people[p].name, person.name)
+            self.follow(people, groups)
             if self.saved["sure"] is None:     # réponses d'avant la 0.2
                 self.saved["sure"] = {}
                 for a in self.saved["answers"]:
@@ -159,7 +216,12 @@ class Account:
             sure = dict(self.saved["sure"])
         found, fine = self.search(people, groups, vectors, named, sure)
         table = self.compare({**sample, **{p: spread(fine[p], PER_PERSON) for p in named}}, vectors, named, nameless)
+        shown = [p for p in named if not people[p].hidden]
+        twice = doubles.pairs({p: people[p].name for p in shown},
+                              {p: [vectors[f.id] for f in fine[p] if f.id in vectors] for p in shown},
+                              {p: {f.asset for f in fine[p]} for p in shown})
         with self.lock:
+            self.doubles = twice
             self.people, self.groups, self.vectors, self.fine = people, groups, vectors, fine
             # Répondu pendant la comparaison : ne pas le redemander.
             fresh = {f for f, name in self.saved["sure"].items() if sure.get(f) != name} | {
@@ -213,22 +275,26 @@ class Account:
             fine[p] = sorted(fine[p], key=lambda f: order[f.id]) or [f for f in groups[p] if f.id in vectors]
         found = []
         for i in np.flatnonzero(~good):
-            own, best = float(table[i, owner[i]]), None
+            own, best, others = float(table[i, owner[i]]), None, []
             ranks = [int(k) for k in np.argsort(table[i]) if k != owner[i]]
             for n, k in enumerate(ranks):
                 shared = sum((k, f.asset) in there for f in parts[i])
-                if table[i, k] > min(strays.FAR, own - strays.GAIN):
+                if table[i, k] > min(strays.FAR, (table[i, best[0]] if best else own) + learn.ALSO) \
+                        or len(others) == 2:
                     break
                 if 2 * shared > len(parts[i]):  # déjà sur ces photos, à sa place
                     continue
-                best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0)
-                break
+                if not best and not others and table[i, k] <= own - strays.GAIN:
+                    best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0,
+                            people[biggest[ranks[n + 1]]].name if n + 1 < len(ranks) else "")
+                else:
+                    others.append(biggest[k])
             for p in {f.group for f in parts[i]}:   # deux personnes du même nom : une question chacune
                 ids = tuple(sorted(f.id for f in parts[i] if f.group == p))
                 target = biggest[best[0]] if best else ""
                 found.append(Stray(ids, p, target, people[target].name if best else "", own,
                                    float(table[i, best[0]]) if best else 2.0, best[1] if best else 2.0,
-                                   bool(best and best[2])))
+                                   bool(best and best[2]), tuple(others), best[3] if best else ""))
         return found, fine
 
     @staticmethod
@@ -262,22 +328,27 @@ class Account:
             if group in skip:
                 continue
             assets = [f.asset for f in self.groups[group]]
-            best: Optional[Match] = None
+            best, others = None, {}            # autres personnes possibles : nom -> identifiant
             for k in np.argsort(table[i]) if named else []:
                 distance = float(table[i, k])
-                if distance > learn.ASK_MAX:
+                if distance > min(learn.ASK_MAX, best.distance + learn.ALSO if best else 9) or len(others) == 2:
                     break
-                if names[k] in rejected.get(group, ()):
+                if names[k] in rejected.get(group, ()) or names[k] in others \
+                        or (best and names[k] == best.name.casefold()):
                     continue
                 shared = sum(a in photos[named[k]] for a in assets)
                 # Deux visages sur la même photo : deux personnes (sauf miroir, montage).
                 if shared >= 2 and shared > len(assets) / 5:
                     continue
-                other = min((float(table[i, j]) for j in range(len(named)) if names[j] != names[k]), default=2.0)
-                best = Match(group, named[k], self.people[named[k]].name, distance, other, shared > 0)
-                break
+                if best:
+                    others[names[k]] = named[k]
+                    continue
+                other, j = min(((float(table[i, j]), j) for j in range(len(named)) if names[j] != names[k]),
+                               default=(2.0, None))
+                best = Match(group, named[k], self.people[named[k]].name, distance, other, shared > 0,
+                             rival="" if j is None else self.people[named[j]].name)
             if best:
-                self.matches.append(best)
+                self.matches.append(best._replace(others=tuple(others.values())))
             else:
                 self.unmatched.append(group)
         self.unmatched.sort(key=lambda g: -len(self.groups[g]))
@@ -376,9 +447,80 @@ class Account:
         self.dirty = True
         _wake.set()
 
+    def set_seen(self, last) -> None:
+        """Rangements automatiques vérifiés jusqu'à ``last``, le dernier montré par
+        la page. Regarder n'est pas répondre : rien n'est appris."""
+        with self.lock:
+            if isinstance(last, int):
+                self.saved["seen"] = max(self.saved["seen"], min(last, self.saved["next"] - 1))
+                self.save()
+
+    def forgive(self, name: str, moved: bool) -> Dict:
+        """Oublier la retenue d'une personne, après avoir nommé son sosie. Ses
+        réponses ne fixent plus SA limite : il en faut PERSON_YES nouvelles.
+        Elles restent des refus, et comptent toujours pour l'arrêt général."""
+        with self.lock:
+            own = [a for a, lesson in self.taught(moved) if lesson.person == name.casefold() and not lesson.forgiven]
+            if not any(a["undone"] or not a["ok"] for a in own):
+                raise UserError(f"{name} n'est pas retenue.")
+            for a in own:
+                a["forgiven"] = True
+            self.save()
+            self.wake()
+            log(f"retenue remise à zéro ({len(own)} réponses)")
+            return {"said": f"C'est oublié : encore {learn.PERSON_YES} « Oui » avant l'automatique.", "undo": None}
+
+    def paired(self) -> List[doubles.Double]:
+        """Doublons à signaler : ni écartés par l'utilisateur, ni changés entre-temps."""
+        return [d for d in self.doubles if sorted((d.a, d.b)) not in self.saved["distinct"]
+                and all(p in self.people and self.people[p].name for p in (d.a, d.b))]
+
+    def set_distinct(self, a: str, b: str) -> Dict:
+        """Ce sont bien deux personnes : ne plus le signaler, même renommées."""
+        with self.lock:
+            pair = next((d for d in self.paired() if {d.a, d.b} == {a, b}), None)
+            if not pair:
+                raise UserError("Ces deux personnes ont changé dans Immich entre-temps.")
+            self.saved["distinct"].append(sorted((a, b)))
+            self.save()
+            return {"said": f"Noté : {self.people[a].name} et {self.people[b].name} sont deux personnes.", "undo": None}
+
+    def ignored(self) -> List[str]:
+        """Groupes ignorés qui existent encore, sans nom, les derniers d'abord."""
+        return [g for g in dict.fromkeys(reversed(self.saved["ignored"]))
+                if self.groups.get(g) and not self.people[g].name and not self.people[g].hidden]
+
+    def restore(self, group: str) -> Dict:
+        with self.lock:
+            if group not in self.ignored():
+                raise UserError("Ce groupe n'existe plus, ou il a un nom maintenant.")
+            self.saved["ignored"] = [g for g in self.saved["ignored"] if g != group]
+            for a in self.saved["answers"]:    # un groupe retiré à quelqu'un (« out ») le reste
+                if a["group"] == group and a["done"] == "ignore":
+                    a["undone"] = True
+            self.save()
+            self.wake()
+            return {"said": "Rétabli : je redemanderai.", "undo": None}
+
+    def look_again(self) -> Dict:
+        """« Analyser maintenant » : une seule à la fois."""
+        with self.lock:
+            if self.working or self.dirty:
+                return {"said": "Une analyse est déjà en cours."}
+            if time.time() - self.checked < PAUSE:
+                return {"said": "Je viens de regarder, rien de plus pour l'instant."}
+            self.wake()
+            return {"said": "Je regarde les nouvelles photos…"}
+
     @staticmethod
     def nudge() -> None:
         _wake.set()
+
+    def set_auto(self, on: bool) -> None:
+        with self.lock:
+            self.saved["auto"] = on
+            self.save()
+        self.wake()
 
     def answer(self, group: str, person: str, kind: str, raw_name="") -> Dict:
         with self.lock:
@@ -474,6 +616,12 @@ class Account:
             # Distance non notée : ce n'était pas une suggestion à confirmer.
             entry, said = self.merge(group, target.id, target.name, None), f"Rangé avec {target.name}."
         else:
+            with immich.connect() as db:
+                now = immich.people(db, self.user).get(group)
+            if not now or now.name:
+                self.forget(group)
+                self.wake()
+                raise UserError("Ce groupe a changé dans Immich entre-temps. Voici la suite.")
             immich.rename(self.saved["key"], group, name)
             entry, said = self.note(group, group, name, None, True, done="rename"), f"{name} : nouvelle personne."
             self.forget(group)
@@ -503,6 +651,10 @@ class Account:
                     if a["group"] == old:
                         a["group"] = new
             elif entry["done"] == "rename":
+                with immich.connect() as db:
+                    now = immich.people(db, self.user).get(entry["group"])
+                if not now or now.name != entry["name"]:
+                    raise UserError("Cette personne a changé dans Immich entre-temps.")
                 immich.rename(self.saved["key"], entry["group"], "")
             elif entry["done"] == "ignore":
                 self.saved["ignored"] = [g for g in self.saved["ignored"] if g != entry["group"]]
@@ -578,54 +730,116 @@ class Account:
         sims = np.stack([self.vectors[f.id] for f in faces]) @ np.mean(mine, axis=0)
         return [faces[i].id for i in np.argsort(-sims)[:4]]
 
-    def stray_question(self, later: set) -> Dict:
+    def choices(self, ids: Sequence[str], persons: Sequence[str]) -> List[Dict]:
+        """Autres personnes possibles, avec leur visage le plus proche."""
+        return [{"name": self.people[p].name, "face": next(iter(self.closest(ids, p)), "")} for p in persons]
+
+    def known(self) -> List[Dict]:
+        """Noms déjà donnés, les plus présents d'abord, avec un visage récent."""
+        sizes: Dict[str, int] = {}
+        faces: Dict[str, str] = {}
+        for p in sorted(self.people.values(), key=lambda p: -len(self.groups.get(p.id, ()))):
+            if p.name and p.id in self.groups:
+                sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
+                if self.fine.get(p.id):
+                    faces.setdefault(p.name, self.fine[p.id][-1].id)
+        return [{"name": n, "face": faces.get(n, ""), "frigate": False} for n in sorted(sizes, key=lambda n: -sizes[n])] \
+            + [{"name": n, "face": "", "frigate": True} for n in sorted(self.frigate_only.values())]
+
+    def learning(self) -> Dict:
+        """Ce qui est appris de chaque personne, pour les groupes sans nom et
+        pour les visages mal rangés : deux apprentissages séparés."""
+        with self.lock:
+            later, out = {g for g, t in self.saved["later"].items() if t > time.time()}, {}
+            for kind, moved, cap, todo in (
+                    ("groups", False, learn.AUTO_MAX, [m for m in self.matches if m.group not in later]),
+                    ("strays", True, 1 - strays.AUTO_GAIN, [s for s in self.strays
+                                                            if s.person and not later & set(s.faces)])):
+                lessons = self.lessons(moved)
+                top, need = learn.limit(lessons, cap)
+                out[kind] = {"need": need, "paused": learn.paused(lessons), "people": {}}
+                for name in {n["name"].casefold() for n in self.known() if not n["frigate"]}:
+                    state, own, few = learn.standing(lessons, name, top)
+                    near = [m.near if moved else m.distance for m in todo if m.name.casefold() == name]
+                    rivals = Counter(m.rival for m, d in zip([m for m in todo if m.name.casefold() == name], near)
+                                     if m.runner_up - d < learn.RUNNER_UP)
+                    out[kind]["people"][name] = {"state": state, "need": few,
+                                                 "alike": None if own is None else round(100 * (1 - own)),
+                                                 "rivals": rivals.most_common(3)}
+            return {"people": [{"name": n["name"], "face": n["face"],
+                                **{kind: out[kind]["people"][n["name"].casefold()] for kind in out}}
+                               for n in self.known() if not n["frigate"]],
+                    **{kind: {k: out[kind][k] for k in ("need", "paused")} for kind in out}}
+
+    def about(self, who: str, *names: str) -> bool:
+        return not who or who in {n.casefold() for n in names}
+
+    def stray_question(self, later: set, who: str) -> Dict:
         """D'abord ceux qui ressemblent à quelqu'un d'autre, puis les isolés."""
         lessons = self.lessons(moved=True)
         top, need = learn.limit(lessons, 1 - strays.AUTO_GAIN)
-        todo = [s for s in self.strays if not later & set(s.faces)]
+        every = [s for s in self.strays if not later & set(s.faces)]
+        todo = [s for s in every if self.about(who, s.name, self.people[s.owner].name)]
         lost = sorted((s for s in todo if not s.person), key=lambda s: -len(s.faces))
         asked = learn.order([s for s in todo if s.person], lessons, top) + lost
-        question = None
-        if asked:
-            s = asked[0]
-            question = {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
-                        "person": s.person, "name": s.name, "owner": self.people[s.owner].name,
-                        "near": self.closest(s.faces, s.person) if s.person else [],
-                        "own": self.closest(s.faces, s.owner)}
-        return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need, "question": question}
+        show = lambda s: {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
+                          "person": s.person, "name": s.name, "from": s.owner, "owner": self.people[s.owner].name,
+                          "near": self.closest(s.faces, s.person) if s.person else [],
+                          "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
+        named = asked[:len(asked) - len(lost)]
+        after = learn.coming(named, lessons, 1 - strays.AUTO_GAIN, self.saved["auto"] and strays.automatic)
+        return {"left": len(every), "asked": len(asked), "paused": learn.paused(lessons), "faces": sum(len(s.faces) for s in todo), "need": need,
+                "question": show(asked[0]) if asked else None,
+                "prefetch": self.images(map(show, after or lost[not named:][:1]))}
 
-    def state(self) -> Dict:
+    def group_question(self, group: str, match: Optional[Match]) -> Dict:
+        ids = [f.id for f in self.groups[group]]
+        return {"group": group, "photos": len({f.asset for f in self.groups[group]}), "faces": spread(ids, 4),
+                "person": match.person if match else "", "name": match.name if match else "",
+                "near": self.near(match) if match else [], "others": self.choices(ids, match.others) if match else []}
+
+    @staticmethod
+    def images(questions) -> List[str]:
+        """Images des questions suivantes, à charger d'avance."""
+        return list(dict.fromkeys(f if f[0] == "/" else f"/face/{f}" for q in questions
+                                  for f in q["faces"] + q["near"] + q.get("own", [])))
+
+    def state(self, who="") -> Dict:
+        """``who`` : seulement les questions sur cette personne ; ignoré si elle n'existe pas."""
         with self.lock:
+            names = self.known()
+            person = next((n["name"] for n in names if n["name"].casefold() == who.casefold()
+                           and not n["frigate"]), "")
+            who = person.casefold()
             now = time.time()
             later = {g for g, t in self.saved["later"].items() if t > now}
             lessons = self.lessons()
             top, need = learn.limit(lessons)
-            asked = learn.order([m for m in self.matches if m.group not in later], lessons, top)
-            unmatched = [g for g in self.unmatched if g not in later]
-            question = None
-            if asked or unmatched:
-                match = asked[0] if asked else None
-                group = match.group if match else unmatched[0]
-                question = {"group": group, "photos": len({f.asset for f in self.groups[group]}),
-                            "faces": [f.id for f in spread(self.groups[group], 4)],
-                            "person": match.person if match else "", "name": match.name if match else "",
-                            "near": self.near(match) if match else []}
+            left = [m for m in self.matches if m.group not in later]
+            nameless = [g for g in self.unmatched if g not in later]
+            asked = learn.order([m for m in left if self.about(who, m.name)], lessons, top)
+            unmatched = [] if who else nameless
+            question = self.group_question(asked[0].group, asked[0]) if asked \
+                else self.group_question(unmatched[0], None) if unmatched else None
+            after = [(m.group, m) for m in learn.coming(asked, lessons, alone=self.saved["auto"] and learn.automatic)] \
+                or [(g, None) for g in unmatched[not asked:][:1]]
             answers = self.saved["answers"]
-            auto = [a for a in answers if a["auto"]]
+            auto, seen, ignored = [a for a in answers if a["auto"]], self.saved["seen"], self.ignored()
+            kept = [a for a in reversed(auto) if not a["undone"] and a["faces"]]
+            linked = {a["also"] for a in answers}      # le « non » d'une même réponse s'annule avec elle
             show = lambda a: {"from_name": "", **{k: v for k, v in a.items() if k in (
                 "id", "at", "name", "ok", "done", "sample", "undone", "from_name")}}
             group_autos = [a for a in auto if not a.get("from")]
             stray_autos = [a for a in auto if a.get("from")]
-            sizes: Dict[str, int] = {}
-            for p in self.people.values():
-                if p.name and p.id in self.groups:
-                    sizes[p.name] = sizes.get(p.name, 0) + len(self.groups[p.id])
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
-                    "auto": self.saved["auto"], "need": need, "of": learn.NEED,
-                    "left": len(asked), "nameless": len(unmatched), "question": question,
-                    "names": sorted(sizes, key=lambda n: -sizes[n]) + sorted(self.frigate_only.values()),
+                    "immich": immich.PUBLIC_URL,
+                    "auto": self.saved["auto"], "paused": learn.paused(lessons), "need": need, "of": learn.NEED,
+                    "person": person, "left": len(left), "nameless": len(nameless), "asked": len(asked),
+                    "question": question,
+                    "prefetch": self.images(self.group_question(*x) for x in after),
+                    "names": names,
                     "frigate": self.link.state() if link_allowed(self) else None,
-                    "strays": {**self.stray_question(later),
+                    "strays": {**self.stray_question(later, who),
                                "auto": sum(not a["undone"] for a in stray_autos),
                                "wrong": sum(a["undone"] for a in stray_autos),
                                "you": sum(a["done"] in ("move", "out") and not a["auto"] and not a["undone"]
@@ -633,8 +847,21 @@ class Account:
                     "stats": {"auto": sum(not a["undone"] for a in group_autos),
                               "wrong": sum(a["undone"] for a in group_autos),
                               "you": sum(a["done"] == "merge" and not a["auto"] and not a["undone"] for a in answers)},
-                    "autos": [show(a) for a in reversed(auto) if not a["undone"] and a["faces"]][:40],
-                    "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]][:6]}
+                    "autos": [{**show(a), "new": a["id"] > seen} for a in kept[:40]],
+                    "unseen": sum(a["id"] > seen for a in kept),
+                    "doubles": [{"name": d.name, "people": [
+                        {"id": p, "name": self.people[p].name, "count": len(self.groups.get(p, ())),
+                         "sample": [f.id for f in spread(self.fine.get(p, []), 2)]} for p in (d.a, d.b)]}
+                        for d in self.paired()[:5]],
+                    "ignored": {"count": len(ignored), "groups": [
+                        {"group": g, "count": len(self.groups[g]), "sample": [f.id for f in spread(self.groups[g], 4)]}
+                        for g in ignored[:40]]},
+                    "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]
+                               and a["id"] not in linked][:6]}
+
+    def due(self) -> bool:
+        return bool(self.saved["key"]) and (
+            self.dirty or time.time() - self.checked > (RETRY if self.error else REFRESH))
 
     def work(self) -> None:
         self.working, self.dirty = True, False
@@ -689,14 +916,80 @@ def link_allowed(account: Account) -> bool:
     return bool(frigate.URL) and not any(a.link.on for a in _accounts.values() if a is not account)
 
 
+def photo_details(key: str, face: str, asset: str) -> Dict:
+    with immich.connect() as db:
+        at = immich.photo_time(db, asset)
+    return {"asset": asset, "at": at, "frame": immich.face_frame(key, face, asset)}
+
+
+def image_type(data: bytes) -> str:
+    """Immich fait ses aperçus en JPEG ou en WebP, selon ses réglages."""
+    return "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+
+
+def linked(action, claim=None):
+    """Demande réservée au compte relié à Frigate."""
+    def run(account: Account, body: Dict):
+        with _login_lock:                      # deux comptes à la fois : un seul gagne
+            if not link_allowed(account):
+                raise UserError("Frigate est déjà relié à un autre compte.")
+            if claim:
+                claim(account, body)
+        return action(account, body)
+    return run
+
+
+# Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
+GET = {"/api/state": lambda a, q: a.state(q.get("person", "")), "/api/learning": lambda a, q: a.learning(),
+       "/api/frigate/people": linked(lambda a, q: a.link.choice())}
+GET_FACE = {                                   # suivi d'un visage du compte : (clé, visage, photo) -> réponse
+    "/face/": immich.face_image,
+    "/photo/": lambda key, face, asset: immich.preview(key, asset),
+    "/api/photo/": photo_details,
+}
+POST = {
+    "/api/answer": lambda a, b: a.answer(str(b.get("group")), str(b.get("person") or ""), str(b.get("kind")),
+                                         b.get("name")),
+    "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
+    "/api/seen": lambda a, b: a.set_seen(b.get("last")),
+    "/api/restore": lambda a, b: a.restore(str(b.get("group"))),
+    "/api/distinct": lambda a, b: a.set_distinct(str(b.get("a")), str(b.get("b"))),
+    "/api/forgive": lambda a, b: a.forgive(str(b.get("name") or ""), b.get("moved") is True),
+    "/api/refresh": lambda a, b: a.look_again(),
+    "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
+    "/api/frigate/link": linked(lambda a, b: a.nudge(), lambda a, b: a.link.switch(b.get("on") is True)),
+    "/api/frigate/answer": linked(lambda a, b: a.link.answer(
+        str(b.get("id")), str(b.get("guess") or ""), str(b.get("kind")), b.get("name"))),
+    "/api/frigate/undo": linked(lambda a, b: a.link.undo(int(b.get("id") or 0))),
+    "/api/frigate/include": linked(lambda a, b: a.link.include(str(b.get("key")), b.get("on") is True)),
+    "/api/frigate/sync": linked(lambda a, b: a.link.sync()),
+    "/api/frigate/back": linked(lambda a, b: a.link.put_back(str(b.get("key")))),
+}
+
+
+def tell(watch: notify.Watch) -> None:
+    """Ce qui mérite une notification, tous comptes réunis."""
+    accounts = [a for a in list(_accounts.values()) if a.saved["key"]]
+    linked = [a for a in accounts if a.link.on]
+    # Pas encore vérifié (démarrage, reprise demandée) : on ne sait pas, donc pas « rétabli ».
+    stuck = any(a.error for a in accounts) or (False if all(a.checked and not a.dirty for a in accounts) else None)
+    lost = any(a.link.error for a in linked) or (
+        False if linked and all(a.link.looked and not a.link.again for a in linked) else None)
+    watch.look({"immich": stuck, "frigate": None if stuck else lost},
+               [t for a in linked for t in a.link.waiting()])
+
+
 def worker() -> None:
+    watch = notify.Watch(CONFIG_DIR / "notify.json", write_private, log)
     while True:
         _wake.wait(60)
         _wake.clear()
         time.sleep(1)                          # plusieurs réponses à la suite : une comparaison
         for account in list(_accounts.values()):
-            if account.saved["key"] and (account.dirty or time.time() - account.checked > REFRESH):
+            if account.due():
                 account.work()
+                account.link.again = True
+            if account.link.error and time.time() - account.link.looked > RETRY:
                 account.link.again = True
             if account.link.on and account.link.again and account.ready and not account.error:
                 try:
@@ -704,6 +997,11 @@ def worker() -> None:
                 except Exception as exc:       # ne doit pas arrêter le rangement d'Immich
                     account.link.error = "Lien avec Frigate interrompu, voir docker logs bobine."
                     log(f"lien avec Frigate : {exc!r}")
+        if notify.TARGET:
+            try:
+                tell(watch)
+            except Exception as exc:           # une notification n'arrête rien
+                log(f"notification impossible ({type(exc).__name__})")
 
 
 # --- connexion -----------------------------------------------------------------------------------
@@ -814,15 +1112,18 @@ class Handler(BaseHTTPRequestHandler):
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
-        if path == "/api/state":
-            return self.reply(200, account.state())
-        face = re.fullmatch(rf"/face/({UUID})", path)
-        if face:
+        if path in GET:
+            query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            return self.reply(200, GET[path](account, query))
+        face = re.fullmatch(rf"(/.+/)({UUID})", path)
+        if face and face[1] in GET_FACE:
             with immich.connect() as db:
-                asset = immich.own_face(db, account.user, face[1])
-            data = immich.face_image(account.saved["key"], face[1], asset) if asset else None
+                asset = immich.own_face(db, account.user, face[2])
+            data = GET_FACE[face[1]](account.saved["key"], face[2], asset) if asset else None
+            if isinstance(data, dict):
+                return self.reply(200, data)
             if data:
-                return self.reply(200, data, "image/jpeg", Cache_Control="private, max-age=86400")
+                return self.reply(200, data, image_type(data), Cache_Control="private, max-age=86400")
         shot = re.fullmatch(r"/camera/([^/]+)/([^/]+)", path)
         if shot and account.link.has(*map(urllib.parse.unquote, shot.groups())):
             return self.reply(200, frigate.image(*map(urllib.parse.unquote, shot.groups())), "image/webp",
@@ -852,53 +1153,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "Requête illisible."})
         if self.path == "/api/login":
             token = login(str(body.get("email") or ""), str(body.get("password") or ""))
-            return self.reply(200, {}, Set_Cookie=f"bobine={token}; Path=/; HttpOnly; "
-                                                  f"SameSite=Lax; Max-Age={SESSION_DAYS * 86400}")
+            return self.reply(200, {}, Set_Cookie=COOKIE.format(token, SESSION_DAYS * 86400))
+        if self.path == "/api/logout":         # même si la session n'est plus valable
+            return self.reply(200, {}, Set_Cookie=COOKIE.format("", 0))
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
-        if self.path == "/api/answer":
-            return self.reply(200, account.answer(str(body.get("group")), str(body.get("person") or ""),
-                                                  str(body.get("kind")), body.get("name")))
-        if self.path == "/api/undo":
-            return self.reply(200, account.undo(int(body.get("id") or 0)))
-        if self.path.startswith("/api/frigate/"):
-            return self.reply(200, self.frigate(account, self.path.rsplit("/", 1)[1], body))
-        if self.path == "/api/auto":
-            with account.lock:
-                account.saved["auto"] = body.get("on") is True
-                account.save()
-            account.wake()
-            return self.reply(200, {})
-        self.reply(404, {"error": "Introuvable."})
-
-    @staticmethod
-    def frigate(account: Account, action: str, body: Dict) -> Dict:
-        with _login_lock:                      # deux comptes à la fois : un seul gagne
-            if not link_allowed(account):
-                raise UserError("Frigate est déjà relié à un autre compte.")
-            if action == "link":
-                account.link.switch(body.get("on") is True)
-        if action == "answer":
-            return account.link.answer(str(body.get("id")), str(body.get("guess") or ""), str(body.get("kind")),
-                                       body.get("name"))
-        if action == "undo":
-            return account.link.undo(int(body.get("id") or 0))
-        if action == "back":
-            account.link.put_back(str(body.get("key")))
-        elif action != "link":
-            raise UserError("Demande inconnue.")
-        _wake.set()
-        return {}
+        action = POST.get(self.path)
+        if not action:
+            return self.reply(404, {"error": "Introuvable."})
+        self.reply(200, action(account, body) or {})
 
 
 def selftest() -> None:
+    """Le reste, avec un Immich en mémoire : selftest.py."""
     global CONFIG_DIR
+    import contextlib
     import tempfile
+    from unittest import mock
+    from bobine import selftest as more
     learn.selftest()
     strays.selftest()
     frigate.selftest()
     link.selftest()
+    doubles.selftest()
+    notify.selftest()
     assert spread(list(range(10)), 4) == [0, 3, 6, 9] and spread([1], 4) == [1]
     with tempfile.TemporaryDirectory() as tmp:
         CONFIG_DIR = Path(tmp)
@@ -923,7 +1202,43 @@ def selftest() -> None:
         assert account.lessons() == [Answer(.25, "léa", False), Answer(.5, "léa", False)]
         assert account.rejected() == {"g2": {"léa"}, "g3": {"léa"}}
         assert Account(user).saved["next"] == 7
+        yes["also"] = account.note("g9", "p", "Léa", .5, False)["id"]    # annulé avec l'autre, pas seul
+        assert yes["also"] not in {a["id"] for a in account.state()["recent"]}
+        account.saved["key"], account.dirty, account.checked = "k", False, now - RETRY - 60
+        assert not account.due()
+        account.error = "La base ne répond pas"
+        assert account.due()
+        # Renommée pendant un arrêt : les « non » restent, y compris pour son homonyme d'alors.
+        P, F = immich.Person, immich.Face
+        account = Account(user)
+        account.saved.update(answers=[], sure={"f": "léa", "z": "léa"}, names=None)
+        account.link.data.update(off=["léa"], no={"e": ["léa"]})
+        account.note("g", "p", "Léa", .4, False)
+        account.note("h", "q", "Léa", .4, True, done="merge", faces=["z"])
+        account.note("o", "o", "", None, True, done="out", faces=["o"], **{"from": "p", "from_name": "Léa"})
+        account.people = {"p": P("p", "Léa M", False), "q": P("q", "Léa", False), "g": P("g", "", False)}
+        account.follow(account.people, {"p": [F("f", "p", "a")], "q": [F("z", "q", "b")]})
+        assert account.rejected() == {"g": {"léa m", "léa"}, "o": {"léa m", "léa"}}
+        assert account.lessons() == [Answer(.4, "léa m", False), Answer(.4, "léa", True)]
+        assert account.saved["sure"] == {"f": "léa m", "z": "léa"} == Account(user).saved["sure"]
+        assert account.link.data["off"] == ["léa", "léa m"] and account.link.data["no"] == {"e": ["léa", "léa m"]}
+        # Réunie avec une autre : ses réponses passent à celle qui a reçu ses visages.
+        account.people = {"p": P("p", "Léa M", False)}
+        account.follow(account.people, {"p": [F("f", "p", "a"), F("z", "p", "b")]})
+        assert [(a["person"], a["name"]) for a in account.saved["answers"][:2]] == [("p", "Léa M")] * 2
+        assert account.saved["sure"] == {"f": "léa m", "z": "léa m"} and account.saved["names"] == {"p": "Léa M"}
+        assert account.link.data["off"] == ["léa m"]
+        # Un groupe nommé dans Immich entre-temps n'est pas renommé.
+        account.groups, account.unmatched = {"g": [F("g1", "g", "c")]}, ["g"]
+        with mock.patch.multiple(immich, connect=contextlib.nullcontext, rename=mock.Mock(),
+                                 people=lambda db, user: {"g": P("g", "Zoé", False)}):
+            try:
+                account.answer("g", "", "other", "Tom")
+                raise AssertionError
+            except UserError:
+                assert not immich.rename.called and account.unmatched == []
         assert all(p.stat().st_mode & 0o77 == 0 for p in CONFIG_DIR.iterdir())
+    more.run()
     print("selftest OK")
 
 
@@ -942,5 +1257,9 @@ def main() -> None:
             _accounts[file.stem] = Account(file.stem)
     threading.Thread(target=worker, daemon=True).start()
     _wake.set()
+    if os.environ.get("IMMICH_PUBLIC_URL") and not immich.PUBLIC_URL:
+        log("IMMICH_PUBLIC_URL ignorée : elle doit commencer par http:// ou https://")
+    if any(notify.GIVEN) and not notify.TARGET:
+        log("Notifications coupées : vérifie NTFY_URL (http:// ou https://), NTFY_TOPIC et NTFY_TOKEN")
     log(f"Bobine {VERSION}, page sur le port {PORT}, Immich : {immich.URL}")
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

@@ -112,6 +112,15 @@ def image(folder: str, file: str) -> bytes:
     return request("GET", f"{URL}/clips/faces/{quote(folder, safe='')}/{quote(file, safe='')}")
 
 
+def cameras(events: List[str]) -> Dict[str, str]:
+    """Nom de la caméra de chaque passage que Frigate connaît encore."""
+    out: Dict[str, str] = {}
+    for i in range(0, len(events), 50):
+        found = json.loads(request("GET", f"{URL}/api/event_ids?ids={quote(','.join(events[i:i + 50]))}", timeout=10))
+        out.update({str(e["id"]): str(e["camera"]) for e in found if isinstance(e, dict) and e.get("camera")})
+    return out
+
+
 def _post(path: str, body: Dict, method: str = "POST") -> None:
     request(method, f"{URL}/api/faces/{path}", json.dumps(body).encode())
 

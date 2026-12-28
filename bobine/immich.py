@@ -14,6 +14,19 @@ import psycopg
 from PIL import Image
 
 URL = os.environ.get("IMMICH_URL", "http://immich-server:2283").rstrip("/")
+
+
+def public_url(text: str) -> str:
+    """Adresse d'Immich vue du navigateur, pour les liens ; "" si elle n'en est pas une."""
+    text = text.strip().rstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(text)
+        return text if parts.scheme in ("http", "https") and parts.hostname and not parts.query + parts.fragment else ""
+    except ValueError:
+        return ""
+
+
+PUBLIC_URL = public_url(os.environ.get("IMMICH_PUBLIC_URL", ""))
 KEY_NAME = "Bobine (visages)"
 # Rien d'autre : ni téléchargement, ni suppression de photos.
 PERMISSIONS = ["person.read", "person.create", "person.update", "person.merge", "person.reassign",
@@ -107,13 +120,34 @@ def split(key: str, faces: List[str]) -> str:
     return group
 
 
+def face_boxes(key: str, asset: str) -> List[Dict]:
+    """Visages d'une photo, à leur place dans l'aperçu (retouches comprises)."""
+    return [f for f in api(key, "GET", f"/faces?id={asset}") if f["imageWidth"] and f["imageHeight"]]
+
+
+def preview(key: str, asset: str) -> Optional[bytes]:
+    status, raw = call("GET", f"/assets/{asset}/thumbnail?size=preview&edited=true", None, {"x-api-key": key})
+    return raw if status == 200 else None
+
+
+def face_frame(key: str, face: str, asset: str) -> Optional[List[float]]:
+    """Cadre du visage : gauche, haut, largeur, hauteur, en part de la photo."""
+    f = next((f for f in face_boxes(key, asset) if f["id"] == face), None)
+    if not f:
+        return None
+    w, h = f["imageWidth"], f["imageHeight"]
+    return [round(v, 4) for v in (f["boundingBoxX1"] / w, f["boundingBoxY1"] / h,
+                                  (f["boundingBoxX2"] - f["boundingBoxX1"]) / w,
+                                  (f["boundingBoxY2"] - f["boundingBoxY1"]) / h)]
+
+
 def face_image(key: str, face: str, asset: str, room=1.6, size=320, alone=False) -> Optional[bytes]:
     """Le visage, recadré avec de la marge dans l'aperçu de la photo.
     ``alone`` : rien si un autre visage entre dans le cadre."""
-    boxes = api(key, "GET", f"/faces?id={asset}")
+    boxes = face_boxes(key, asset)
     box = next((f for f in boxes if f["id"] == face), None)
-    status, raw = call("GET", f"/assets/{asset}/thumbnail?size=preview&edited=true", None, {"x-api-key": key})
-    if status != 200 or not box or not box["imageWidth"]:
+    raw = preview(key, asset) if box else None
+    if not raw or not box:
         return None
     img = Image.open(io.BytesIO(raw)).convert("RGB")
     sx, sy = img.width / box["imageWidth"], img.height / box["imageHeight"]
@@ -198,6 +232,12 @@ def photo_info(db, ids: List[str]) -> Dict[str, tuple]:
         'SELECT f.id::text, GREATEST(f."boundingBoxX2" - f."boundingBoxX1", f."boundingBoxY2" - f."boundingBoxY1")'
         '::float / GREATEST(f."imageWidth", f."imageHeight", 1), EXTRACT(EPOCH FROM a."fileCreatedAt") '
         'FROM asset_face f JOIN asset a ON a.id = f."assetId" WHERE f.id = ANY(%s::uuid[])', (ids,))}
+
+
+def photo_time(db, asset: str) -> float:
+    """Heure de la prise de vue, celle de l'endroit : à afficher sans fuseau (UTC)."""
+    row = db.execute('SELECT EXTRACT(EPOCH FROM "localDateTime") FROM asset WHERE id = %s', (asset,)).fetchone()
+    return float(row[0]) if row and row[0] is not None else 0.0
 
 
 def face_model(db) -> str:

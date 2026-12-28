@@ -231,6 +231,7 @@ button, input {
   height: 18px;
 }
 
+.icon-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
 .theme-icon-sun { display: none; }
 :root[data-theme="dark"] .theme-icon-moon { display: none; }
 :root[data-theme="dark"] .theme-icon-sun { display: block; }
@@ -476,6 +477,11 @@ input:not([type="checkbox"]):focus {
   color: var(--muted-fg);
   font-size: 14px;
 }
+
+.lead-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 4px 14px; }
+.lead-row .lead { flex: 1 1 250px; margin: 0; }
+.who { max-width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--card); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.who.on { border-color: var(--accent); color: var(--accent-text); }
 
 /* Question Card */
 .question-card {
@@ -782,8 +788,9 @@ kbd {
 
 .add-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  margin: 12px 0;
 }
 
 .add-form input {
@@ -796,6 +803,57 @@ kbd {
   min-height: 44px;
   padding: 0 18px;
 }
+
+.suggest {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.suggest li { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 4px 8px; border-radius: 9px; font-weight: 560; cursor: pointer; }
+.suggest li:hover, .suggest li[aria-selected="true"] { background: var(--muted); }
+.suggest li[aria-selected="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.portrait {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--border);
+  color: var(--muted-fg);
+  font-weight: 700;
+}
+.chip .portrait { width: 26px; height: 26px; margin-left: -6px; }
+
+/* Glisser la carte : le geste annonce le bouton qu'il déclenche */
+#question { touch-action: pan-y; }
+.swipe-hint {
+  position: fixed;
+  top: 38%;
+  left: 50%;
+  z-index: 40;
+  max-width: 82vw;
+  padding: 12px 22px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--muted-fg);
+  font-size: 17px;
+  font-weight: 700;
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.swipe-hint.armed { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.swipe-hint.armed.right { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+
+.secondary-bar:has(.chips-label) { padding-bottom: 12px; }
 
 /* Empty / Working state */
 .state-card {
@@ -819,6 +877,7 @@ kbd {
   letter-spacing: -0.02em;
 }
 
+.state-card .b { margin-top: 16px; }
 .state-card p {
   margin: 0 auto;
   max-width: 380px;
@@ -1093,6 +1152,17 @@ kbd {
   text-align: center;
 }
 
+.row-note { margin: 0; padding: 14px 0; color: var(--muted-fg); font-size: 14px; }
+.fold > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 4px 6px; font-size: 16px; font-weight: 720; letter-spacing: -0.015em; cursor: pointer; }
+.fold > summary::after { content: "›"; margin-left: auto; color: var(--muted-fg); font-size: 22px; transition: transform 0.15s ease; }
+.fold-note { margin: 0 4px 10px; color: var(--muted-fg); font-size: 13.5px; }
+.learn-line { display: block; color: var(--muted-fg); font-size: 13px; line-height: 1.45; }
+.learn-line b { color: var(--fg); font-weight: 650; }
+#learn .row { flex-wrap: wrap; }
+#learn .row-body { flex: 1 1 190px; }
+#learn, .scroll { max-height: 60vh; overflow-y: auto; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+
 /* Frigate link panel */
 .cam-link-row {
   display: flex;
@@ -1258,6 +1328,31 @@ dialog::backdrop {
   background: var(--muted);
 }
 
+#lightbox.whole { max-width: min(94vw, 960px); width: fit-content; }
+.lightbox-frame { position: relative; margin: 0 auto; }
+.whole .lightbox-frame { width: fit-content; min-width: 200px; min-height: 120px; overflow: hidden; border-radius: var(--radius-md); }
+.whole .lightbox-img { width: auto; aspect-ratio: auto; object-fit: contain; max-width: min(calc(94vw - 38px), 922px); }
+.face-mark {
+  position: absolute;
+  border: 3px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1.5px #fffdf9, 0 0 0 9999px rgba(16, 12, 10, 0.28);
+  pointer-events: none;
+}
+.lightbox-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 12px; }
+.lightbox-foot .row-date { margin: 0; }
+.immich-link { color: var(--muted-fg); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; }
+.immich-link:hover { color: var(--accent-text); text-decoration: underline; }
+
+.double-row { flex-wrap: wrap; gap: 12px 22px; }
+.double-side { display: flex; align-items: center; gap: 10px; flex: 1 1 170px; min-width: 0; }
+.double-side > span:last-child { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.double-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; flex: 1 1 100%; }
+
+.notice { margin: 0 0 14px; padding: 11px 15px; border: 1px solid var(--border-strong); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--card); font-size: 14px; line-height: 1.45; }
+
+.confirm-text { margin: 0 0 18px; color: var(--muted-fg); font-size: 14.5px; }
+
 .shortcut-list {
   display: flex;
   flex-direction: column;
@@ -1307,7 +1402,7 @@ dialog::backdrop {
   .compare-bridge { display: none; }
   .compare-pane .faces-grid.two-by-two { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .decision-row .b.big { font-size: 14px; padding: 8px 10px; }
-  kbd.hint { display: none; }
+  kbd.hint, #helpBtn { display: none; }
   .stats-grid.three { gap: 6px; }
   .stat { padding: 8px 9px; }
   .stat-value { font-size: 18px; }
@@ -1332,6 +1427,11 @@ dialog::backdrop {
       <span id="liveBadge" class="live-pill" hidden><span class="live-dot" aria-hidden="true"></span>Analyse…</span>
     </div>
     <div class="top-actions">
+      <button type="button" id="refreshBtn" class="icon-btn" title="Analyser maintenant" aria-label="Analyser maintenant" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/>
+        </svg>
+      </button>
       <button type="button" id="helpBtn" class="icon-btn" title="Raccourcis clavier (?)" aria-label="Raccourcis clavier" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="5" width="20" height="14" rx="3"/>
@@ -1345,6 +1445,11 @@ dialog::backdrop {
         <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="4"/>
           <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
+      <button type="button" id="logoutBtn" class="icon-btn" title="Se déconnecter" aria-label="Se déconnecter" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
         </svg>
       </button>
     </div>
@@ -1389,11 +1494,20 @@ dialog::backdrop {
         <button type="button" class="tab-btn" id="tabGroups"></button>
         <button type="button" class="tab-btn" id="tabCameras" hidden></button>
       </nav>
-      <p id="lead" class="lead"></p>
+      <div class="lead-row">
+        <p id="lead" class="lead"></p>
+        <select id="who" class="who" aria-label="Montrer une seule personne" hidden></select>
+      </div>
+      <p id="paused" class="notice" role="status" hidden></p>
       <div id="question"></div>
 
       <div id="cameras" hidden>
         <section id="camLink" class="card card-subtle auto-card" aria-label="Lien Frigate"></section>
+        <details id="camPeopleBox" class="history-section fold" hidden>
+          <summary>Personnes envoyées à Frigate <span id="camPeopleCount" class="count-pill"></span></summary>
+          <p class="fold-note">Une personne écartée n'est plus envoyée à Frigate, et ses visages de caméra ne sont plus proposés. Les nouvelles personnes sont envoyées d'office.</p>
+          <div id="camPeople" class="card card-subtle list-card scroll"></div>
+        </details>
         <section id="camRecentBox" class="history-section" hidden>
           <div class="section-head">
             <h3>Tes dernières réponses <span id="camRecentCount" class="count-pill"></span></h3>
@@ -1432,9 +1546,16 @@ dialog::backdrop {
           <div id="statsGrid" class="stats-grid"></div>
         </section>
 
+        <section id="doubleBox" class="history-section" hidden>
+          <div class="section-head"><h3>Peut-être la même personne</h3></div>
+          <p class="fold-note">Si c'est le cas, réunis-les dans Immich : Bobine ne le fait jamais.</p>
+          <div id="doubles" class="card card-subtle list-card"></div>
+        </section>
+
         <section id="autoBox" class="history-section" hidden>
           <div class="section-head">
-            <h3>Rangés automatiquement <span id="autoCount" class="count-pill"></span></h3>
+            <h3>Rangés automatiquement <span id="autoCount" class="count-pill" title="Pas encore vérifiés"></span></h3>
+            <button type="button" id="seenBtn" class="b sm">Tout marquer comme vérifié</button>
           </div>
           <div class="card card-subtle list-card">
             <div id="autos"></div>
@@ -1450,6 +1571,17 @@ dialog::backdrop {
           </div>
           <div id="recent" class="card card-subtle list-card"></div>
         </section>
+
+        <details id="learnBox" class="history-section fold">
+          <summary>Apprentissage par personne</summary>
+          <p id="learnNote" class="fold-note"></p>
+          <div id="learn" class="card card-subtle list-card"></div>
+        </details>
+
+        <details id="ignoredBox" class="history-section fold" hidden>
+          <summary>Groupes ignorés <span id="ignoredCount" class="count-pill"></span></summary>
+          <div id="ignored" class="card card-subtle list-card"></div>
+        </details>
       </div>
     </section>
 
@@ -1465,6 +1597,8 @@ dialog::backdrop {
   <div class="toast-bar" aria-hidden="true"></div>
 </div>
 
+<div id="swipeHint" class="swipe-hint" aria-hidden="true" hidden></div>
+
 <dialog id="lightbox" aria-label="Aperçu du visage">
   <div class="modal-inner">
     <div class="modal-head">
@@ -1475,8 +1609,27 @@ dialog::backdrop {
         </svg>
       </button>
     </div>
-    <img id="lightboxImg" class="lightbox-img" alt="">
+    <div class="lightbox-frame">
+      <img id="lightboxImg" class="lightbox-img" alt="">
+      <div id="lightboxMark" class="face-mark" hidden></div>
+    </div>
+    <div id="lightboxFoot" class="lightbox-foot">
+      <button type="button" id="lightboxToggle" class="b sm" autofocus></button>
+      <span id="lightboxDate" class="row-date"></span>
+      <a id="lightboxLink" class="immich-link" target="_blank" rel="noopener noreferrer" hidden>Ouvrir dans Immich ↗</a>
+    </div>
   </div>
+</dialog>
+
+<dialog id="confirmBox" aria-labelledby="confirmTitle">
+  <form method="dialog" class="modal-inner">
+    <div class="modal-head"><h3 id="confirmTitle"></h3></div>
+    <p id="confirmText" class="confirm-text"></p>
+    <div class="decision-row">
+      <button value="" class="b" autofocus>Annuler</button>
+      <button id="confirmYes" value="yes" class="b main"></button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="helpModal" aria-label="Raccourcis clavier">
@@ -1492,10 +1645,12 @@ dialog::backdrop {
     <ul class="shortcut-list">
       <li><span>Choix de droite / Oui</span><span class="shortcut-keys"><kbd>O</kbd><kbd>→</kbd></span></li>
       <li><span>Choix de gauche / Non</span><span class="shortcut-keys"><kbd>N</kbd><kbd>←</kbd></span></li>
+      <li><span>Quelqu'un d'autre</span><span class="shortcut-keys"><kbd>A</kbd></span></li>
       <li><span>Inconnu</span><span class="shortcut-keys"><kbd>I</kbd></span></li>
       <li><span>Plus tard</span><span class="shortcut-keys"><kbd>P</kbd></span></li>
       <li><span>Annuler la dernière action</span><span class="shortcut-keys"><kbd>Z</kbd></span></li>
-      <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span></li>
+      <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd><kbd id="helpCam" hidden>3</kbd></span></li>
+      <li><span>Photo agrandie : visage / photo entière</span><span class="shortcut-keys"><kbd>Espace</kbd></span></li>
       <li><span>Afficher cette aide</span><span class="shortcut-keys"><kbd>?</kbd></span></li>
       <li><span>Fermer une fenêtre</span><span class="shortcut-keys"><kbd>Échap</kbd></span></li>
     </ul>
@@ -1506,7 +1661,9 @@ dialog::backdrop {
 "use strict";
 const $ = (id) => document.getElementById(id);
 let data = null, tab = "", shown = "", toastTimer = 0, pollTimer = 0;
-let autoExpanded = false, lastUndoId = null, lastUndoPath = "/api/undo", busy = false, lastOpener = null;
+let autoExpanded = false, busy = false, asked = 0, actError = "", lastOpener = null;
+let who = "", whoNames = "";   // une seule personne ; noms déjà mis dans la liste
+let lastUndo;   // {id, path} ; null : la dernière réponse ne s'annule pas ; undefined : voir l'historique
 
 function el(tag, props = {}, ...kids) {
   const node = Object.assign(document.createElement(tag), props);
@@ -1548,11 +1705,12 @@ function showError(msg) {
   $("errorBox").hidden = !msg;
 }
 
-const fail = (e) => {
-  showError(e instanceof TypeError ? "Le serveur ne répond pas." : (e && e.message) || "Erreur.");
-};
+const errorText = (e) => e instanceof TypeError ? "Le serveur ne répond pas." : (e && e.message) || "Erreur.";
+const fail = (e) => showError(errorText(e));
 
 const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
+
+const showTools = (on) => { for (const b of [$("refreshBtn"), $("helpBtn"), $("logoutBtn")]) b.hidden = !on; };
 
 async function call(path, body) {
   const r = await fetch(path, body ? {
@@ -1564,7 +1722,7 @@ async function call(path, body) {
   if (r.status === 401) {
     $("login").hidden = false;
     $("app").hidden = true;
-    $("helpBtn").hidden = true;
+    showTools(false);
     document.body.classList.remove("is-working");
     $("liveBadge").hidden = true;
   }
@@ -1577,16 +1735,70 @@ const formatTime = (at) => new Date(at * 1000).toLocaleString("fr-FR", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
 });
 
+function confirmBox(title, text, yes) {
+  const box = $("confirmBox");
+  $("confirmTitle").textContent = title;
+  $("confirmText").textContent = text;
+  $("confirmYes").textContent = yes;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "yes"), {once: true}));
+}
+
+const immichLink = (path) => data && data.immich ? data.immich + path : "";
+
+let light = null;   // photo agrandie : {id, face, whole, info}
+
+function openLightbox(id, caption, opener) {
+  const face = /^(?:\/face\/)?([0-9a-f-]{36})$/.exec(id);      // une image de caméra n'a pas de photo entière
+  light = {id, face: face && face[1], whole: false, info: null};
+  $("lightboxImg").alt = caption || "Visage";
+  $("lightboxTitle").textContent = caption || "Aperçu du visage";
+  $("lightboxFoot").hidden = !light.face;
+  drawLightbox();
+  openModal($("lightbox"), opener);
+  if (!light.face) return;
+  const mine = light;
+  call("/api/photo/" + mine.face).then((info) => {
+    mine.info = info;
+    if (light === mine) drawLightbox();
+  }).catch(() => {});                          // sans cadre ni date
+}
+
+function drawLightbox() {
+  const {id, face, whole, info} = light, img = $("lightboxImg"), src = whole ? "/photo/" + face : faceSrc(id);
+  if (img.getAttribute("src") !== src) img.src = src;
+  $("lightbox").classList.toggle("whole", whole);
+  $("lightboxToggle").replaceChildren(whole ? "Voir le visage" : "Photo entière", kbdHint("Espace"));
+  $("lightboxDate").textContent = info && info.at ? new Date(info.at * 1000).toLocaleString("fr-FR", {
+    day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC"
+  }) : "";
+  const link = info ? immichLink("/photos/" + info.asset) : "";
+  $("lightboxLink").hidden = !link;
+  if (link) $("lightboxLink").href = link;
+  const mark = $("lightboxMark"), frame = whole && info && info.frame;
+  mark.hidden = !(frame && img.complete && img.naturalWidth);
+  if (frame) ["left", "top", "width", "height"].forEach((side, i) => { mark.style[side] = frame[i] * 100 + "%"; });
+}
+
+function toggleLightbox() {
+  if (!light || !light.face) return;
+  light.whole = !light.whole;
+  drawLightbox();
+}
+
+$("lightboxImg").addEventListener("load", () => { if (light) drawLightbox(); });
+$("lightboxToggle").addEventListener("click", toggleLightbox);
+$("lightbox").addEventListener("keydown", (e) => {
+  if (e.key !== " " || e.target === $("lightboxToggle")) return;      // sur ce bouton, Espace clique déjà
+  e.preventDefault();
+  if (!e.repeat) toggleLightbox();
+});
+$("lightbox").addEventListener("keyup", (e) => { if (e.key === " " && e.target !== $("lightboxToggle")) e.preventDefault(); });
+
 function openModal(dlg, opener) {
   lastOpener = opener || document.activeElement;
   if (typeof dlg.showModal === "function") dlg.showModal();
-}
-
-function openLightbox(id, caption, opener) {
-  $("lightboxImg").src = faceSrc(id);
-  $("lightboxImg").alt = caption || "Visage";
-  $("lightboxTitle").textContent = caption || "Aperçu du visage";
-  openModal($("lightbox"), opener);
 }
 
 [$("lightbox"), $("helpModal")].forEach((dlg) => {
@@ -1617,10 +1829,8 @@ function toast(text, id, path) {
   $("toastMsg").textContent = text;
   const undoBtn = $("toastUndo");
   undoBtn.hidden = !id;
-  lastUndoId = id || null;
-  lastUndoPath = (path && path.includes("frigate")) ? "/api/frigate/undo" : "/api/undo";
   undoBtn.textContent = "Annuler (Z)";
-  undoBtn.onclick = id ? () => { box.hidden = true; act(lastUndoPath, {id}); } : null;
+  undoBtn.onclick = id ? () => { box.hidden = true; act(path, {id}); } : null;
   box.hidden = false;
   void box.offsetWidth;
   box.classList.add("is-running");
@@ -1630,11 +1840,14 @@ function toast(text, id, path) {
 async function act(path, body) {
   busy = true;
   document.querySelectorAll("#app button").forEach((b) => { b.disabled = true; });
+  actError = "";
   showError("");
   let error = null;
   try {
+    if (path.endsWith("/undo")) lastUndo = undefined;
     const r = await call(path, body);
-    if (r.said) toast(r.said, r.undo, path);
+    if (path.endsWith("/answer")) lastUndo = r.undo ? {id: r.undo, path: path.replace("answer", "undo")} : null;
+    if (r.said) toast(r.said, r.undo, lastUndo && lastUndo.path);
   } catch (e) {
     error = e;
   }
@@ -1643,7 +1856,8 @@ async function act(path, body) {
   busy = false;
   document.querySelectorAll("#app button").forEach((b) => { b.disabled = false; });
   if (error) {
-    fail(error);
+    actError = errorText(error);               // reste affichée jusqu'à la prochaine action
+    showError(actError);
     window.scrollTo({top: 0, behavior: "smooth"});
   }
 }
@@ -1660,38 +1874,87 @@ function makeDecisionButton(labelText, onclick, variant, keyChar) {
   return btn;
 }
 
-function addSecondary(box, send, open, quick, passLabel = "Plus tard") {
+const plain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+const portrait = (p) => p.face ? el("img", {className: "portrait", src: faceSrc(p.face), alt: "", loading: "lazy"})
+  : el("span", {className: "portrait", textContent: p.name[0].toUpperCase()});
+
+// Champ « Prénom… » : la liste montre les personnes connues, sauf celles déjà proposées (skip).
+function namePicker(send, open, skip) {
   const input = el("input", {type: "text", placeholder: "Prénom…", maxLength: 80, required: true, autocomplete: "off"});
-  input.setAttribute("aria-label", "Prénom");
-  input.setAttribute("list", "known");
+  const list = el("ul", {id: "known", className: "suggest", hidden: true});
   const okBtn = el("button", {type: "submit", className: "b main", textContent: "Valider"});
-  const datalist = el("datalist", {id: "known"}, ...data.names.map((n) => el("option", {value: n})));
-  const form = el("form", {className: "add-form", hidden: !open}, input, datalist, okBtn);
+  const form = el("form", {className: "add-form", hidden: !open}, input, okBtn, list);
+  const people = data.names.filter((p) => !skip.includes(p.name));
+  let found = [], active = -1;
+  for (const [k, v] of Object.entries({role: "combobox", "aria-label": "Prénom", "aria-autocomplete": "list", "aria-controls": "known"})) input.setAttribute(k, v);
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Personnes déjà nommées");
+
+  const choose = (name) => { if (!busy) send("other", name); };
+  const point = (i) => {
+    active = i;
+    [...list.children].forEach((li, n) => li.setAttribute("aria-selected", String(n === i)));
+    if (i < 0) input.removeAttribute("aria-activedescendant");
+    else input.setAttribute("aria-activedescendant", "known" + i);
+  };
+  const show = (on) => {
+    const typed = plain(input.value), at = (p) => (" " + plain(p.name)).indexOf(" " + typed);
+    // Début d'un mot du nom d'abord, puis n'importe où ; à égalité, les plus présents.
+    const rank = (p) => at(p) === 0 ? 0 : at(p) > 0 ? 1 : plain(p.name).includes(typed) ? 2 : 3;
+    found = on ? people.filter((p) => rank(p) < 3).sort((a, b) => rank(a) - rank(b)).slice(0, 6) : [];
+    list.replaceChildren(...found.map((p, i) => {
+      const li = el("li", {id: "known" + i}, portrait(p), el("span", {textContent: p.name}));
+      li.setAttribute("role", "option");
+      li.addEventListener("mousedown", (e) => e.preventDefault());       // garde le clavier ouvert
+      li.addEventListener("click", () => choose(p.name));
+      return li;
+    }));
+    list.hidden = !found.length;
+    input.setAttribute("aria-expanded", String(found.length > 0));
+    okBtn.textContent = !typed || data.names.some((p) => plain(p.name) === typed) ? "Valider" : "Créer";
+    point(-1);
+  };
+  show(false);
+  input.addEventListener("focus", () => show(true));
+  input.addEventListener("input", () => show(true));
+  input.addEventListener("keydown", (e) => {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && found.length) {
+      e.preventDefault();
+      const n = found.length + 1;                // une place de plus : le texte tapé
+      point((active + 1 + (e.key === "ArrowDown" ? 1 : n - 1)) % n - 1);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      show(false);
+      form.hidden = !open;
+      input.blur();
+    }
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (input.value.trim()) send("other", input.value);
+    const typed = plain(input.value), same = data.names.filter((p) => plain(p.name) === typed);
+    if (active >= 0) choose(found[active].name);
+    else if (typed) choose(same.length === 1 ? same[0].name : input.value);      // « lea » : Léa, pas une nouvelle personne
   });
+  return form;
+}
 
-  if (quick.length) {
-    const quickWrap = el("div", {className: "secondary-bar"},
-      el("span", {className: "chips-label", textContent: "Personnes déjà nommées"}),
-      ...quick.map((n) => {
-        const chip = el("button", {type: "button", className: "b chip", textContent: n});
-        chip.addEventListener("click", () => send("other", n));
-        return chip;
-      }));
-    box.append(quickWrap, form);
-  } else {
-    box.append(form);
-  }
+function addSecondary(box, send, {open = false, names = [], others = [], skip = [], passLabel = "Plus tard"}) {
+  const chips = (label, people) => el("div", {className: "secondary-bar"},
+    el("span", {className: "chips-label", textContent: label}),
+    ...people.map((p) => {
+      const chip = el("button", {type: "button", className: "b chip"}, ...(p.face ? [portrait(p)] : []), document.createTextNode(p.name));
+      chip.addEventListener("click", () => send("other", p.name));
+      return chip;
+    }));
+  if (others.length) box.append(chips("Ou plutôt", others));
+  if (names.length) box.append(chips("Personnes déjà nommées", names));
+  const form = namePicker(send, open, skip);
+  box.append(form);
 
   const bar = el("div", {className: "secondary-bar"});
   if (!open) {
-    const otherBtn = el("button", {type: "button", className: "b chip", textContent: "Quelqu'un d'autre…"});
-    otherBtn.addEventListener("click", () => {
-      form.hidden = false;
-      input.focus();
-    });
+    const otherBtn = el("button", {type: "button", className: "b chip"}, document.createTextNode("Quelqu'un d'autre…"), kbdHint("A"));
+    otherBtn.addEventListener("click", openPicker);
     bar.append(otherBtn);
   }
   if (passLabel !== "Passer") {
@@ -1708,17 +1971,31 @@ function addSecondary(box, send, open, quick, passLabel = "Plus tard") {
   return box;
 }
 
+function openPicker() {
+  const form = $("question").querySelector(".add-form");
+  if (!form || busy) return;
+  form.hidden = false;
+  form.querySelector("input").focus();
+  form.scrollIntoView({block: "nearest", behavior: "smooth"});
+}
+
 function questionHeading(parts, pillText) {
   const h2 = el("h2", {}, ...parts.map((p) => typeof p === "string" ? document.createTextNode(p) : el("span", {className: "q-name", textContent: p.name})));
   return el("div", {className: "q-head"}, h2, el("span", {className: "meta-pill", textContent: pillText}));
 }
 
-function comparePane(labelText, faces, alt, footerNode) {
+function personLabel(text, person) {
+  const label = el("div", {className: "pane-label", textContent: text}), href = person && immichLink("/people/" + person);
+  if (href) label.append(el("a", {className: "immich-link", href, target: "_blank", rel: "noopener noreferrer", textContent: "Immich ↗", title: "Ouvrir dans Immich"}));
+  return label;
+}
+
+function comparePane(labelText, faces, alt, footerNode, person) {
   const content = faces.length
     ? faceGrid(faces, alt, true)
     : el("div", {className: "pane-empty", textContent: "Aucun autre exemple disponible"});
   const pane = el("div", {className: "compare-pane"},
-    el("div", {className: "pane-label", textContent: labelText}),
+    personLabel(labelText, person),
     content);
   if (footerNode) pane.append(footerNode);
   return pane;
@@ -1739,15 +2016,15 @@ function askStray(q) {
     const rightBtn = makeDecisionButton("Déplacer chez " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "compare-grid"},
-      comparePane("D'autres photos de " + q.owner, q.own, q.owner, leftBtn),
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner, leftBtn, q.from),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
-      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn, q.person)));
   } else {
     card.append(questionHeading(["Est-ce bien ", {name: q.owner}, " ?"], countText));
     card.append(el("div", {className: "compare-grid"},
       comparePane("Visages à vérifier", q.faces, "Visage à vérifier"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("D'autres photos de " + q.owner, q.own, q.owner)));
+      comparePane("D'autres photos de " + q.owner, q.own, q.owner, null, q.from)));
     const leftBtn = makeDecisionButton("Non, retirer", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.owner, () => send("stay"), "confirm", "O");
@@ -1755,7 +2032,7 @@ function askStray(q) {
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
   }
 
-  return addSecondary(card, send, false, []);
+  return addSecondary(card, send, {others: q.others, skip: [q.owner, q.name]});
 }
 
 function askGroup(q) {
@@ -1768,20 +2045,20 @@ function askGroup(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("À identifier", q.faces, "Visage sans nom"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("Déjà chez " + q.name, q.near, q.name)));
+      comparePane("Déjà chez " + q.name, q.near, q.name, null, q.person)));
     const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
-    return addSecondary(card, send, false, []);
+    return addSecondary(card, send, {others: q.others, skip: [q.name]});
   }
 
   card.append(questionHeading(["Qui est-ce ?"], pill));
   card.append(el("div", {className: "suspect-block"},
     el("div", {className: "pane-label", textContent: "Groupe à nommer"}),
     faceGrid(q.faces, "Visage sans nom", false)));
-  return addSecondary(card, send, true, data.names.slice(0, 8));
+  return addSecondary(card, send, {open: true, names: data.names.slice(0, 8)});
 }
 
 function emptyCard(title, message) {
@@ -1816,16 +2093,16 @@ function askCamera(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("Ses autres photos dans Frigate", q.own, q.owner, leftBtn),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "↔"})),
-      comparePane("Photos de " + q.name, q.near, q.name, rightBtn)));
+      comparePane("Photos de " + q.name, q.near, q.name, rightBtn, q.person)));
     const removeBar = el("div", {className: "secondary-bar"});
     const removeBtn = el("button", {type: "button", className: "b chip", textContent: "Aucun des deux : la retirer"});
     removeBtn.addEventListener("click", () => send("no"));
     removeBar.append(removeBtn);
     card.append(removeBar);
-    return addSecondary(card, send, false, [], "Passer");
+    return addSecondary(card, send, {others: q.others, skip: [q.owner, q.name], passLabel: "Passer"});
   }
 
-  const hint = "Vu par une caméra, " + formatTime(q.at) + ". " +
+  const hint = (q.camera ? "Caméra « " + q.camera + " », " : "Vu par une caméra, ") + formatTime(q.at) + ". " +
     (q.seen ? "Frigate pense à " + q.seen + " (" + q.score + " %)." : "Frigate ne sait pas.");
   if (q.name) {
     card.append(questionHeading(["Est-ce ", {name: q.name}, " ?"], "Caméra"));
@@ -1833,13 +2110,13 @@ function askCamera(q) {
     card.append(el("div", {className: "compare-grid"},
       comparePane("Visage vu par une caméra", q.faces, "Visage vu par une caméra"),
       el("div", {className: "compare-bridge"}, el("span", {textContent: "?"})),
-      comparePane("Photos de " + q.name, q.near, q.name)));
+      comparePane("Photos de " + q.name, q.near, q.name, null, q.person)));
     const leftBtn = makeDecisionButton("Non", () => send("no"), "", "N");
     leftBtn.dataset.key = "left";
     const rightBtn = makeDecisionButton("Oui, c'est " + q.name, () => send("yes"), "confirm", "O");
     rightBtn.dataset.key = "right";
     card.append(el("div", {className: "decision-row"}, leftBtn, rightBtn));
-    return addSecondary(card, send, false, [], "Flou, passer");
+    return addSecondary(card, send, {others: q.others, skip: [q.name], passLabel: "Flou, passer"});
   }
 
   card.append(questionHeading(["Qui est-ce ?"], "Caméra"));
@@ -1847,7 +2124,7 @@ function askCamera(q) {
   card.append(el("div", {className: "suspect-block"},
     el("div", {className: "pane-label", textContent: "Visage vu par une caméra"}),
     faceGrid(q.faces, "Visage vu par une caméra", false)));
-  return addSecondary(card, send, true, data.names.slice(0, 8), "Flou, passer");
+  return addSecondary(card, send, {open: true, names: data.names.slice(0, 8), passLabel: "Flou, passer"});
 }
 
 function drawCameras(f) {
@@ -1886,9 +2163,15 @@ function drawCameras(f) {
     }
     const stopBtn = el("button", {type: "button", className: "b chip", textContent: "Couper le lien"});
     stopBtn.addEventListener("click", () => set(false));
-    nodes.push(el("div", {className: "cam-link-actions"}, stopBtn));
+    const syncBtn = el("button", {type: "button", className: "b sm", textContent: "Resynchroniser maintenant"});
+    syncBtn.addEventListener("click", () => act("/api/frigate/sync", {}));
+    syncBtn.disabled = f.working;
+    nodes.push(el("div", {className: "cam-link-actions"}, syncBtn, stopBtn));
   }
   $("camLink").replaceChildren(...nodes);
+  $("camPeopleBox").hidden = !f.on;
+  $("camPeopleCount").hidden = !f.excluded;
+  $("camPeopleCount").textContent = plural(f.excluded, "écartée", "écartées");
 
   const camRecent = (f.on && f.recent) ? f.recent : [];
   $("camRecentBox").hidden = !camRecent.length;
@@ -1903,6 +2186,28 @@ function drawCameras(f) {
       el("div", {className: "row-body"},
         el("div", {className: "row-title", textContent: l.text ? l.text[0].toUpperCase() + l.text.slice(1) : ""}),
         el("span", {className: "row-date", textContent: formatTime(l.at)})))));
+}
+
+async function loadCamPeople() {
+  if (!$("camPeopleBox").open || !data.frigate || !data.frigate.on) return;
+  const {people} = await call("/api/frigate/people");
+  $("camPeople").replaceChildren(...people.sort((a, b) => a.on - b.on || a.name.localeCompare(b.name, "fr")).map((p) => {
+    const btn = el("button", {type: "button", className: "b sm", textContent: p.on ? "Écarter" : "Remettre"});
+    btn.addEventListener("click", () => include(p));
+    return el("div", {className: "row"}, portrait(p),
+      el("div", {className: "row-body"}, el("div", {className: "row-title"}, p.name,
+        ...(p.on ? [] : [el("span", {className: "tag", textContent: "Écartée"})])),
+        el("span", {className: "row-date", textContent: plural(p.ours + p.rest, "image", "images") + " dans Frigate"})), btn);
+  }));
+}
+
+async function include(p) {
+  const kept = p.rest ? " " + plural(p.rest, "autre image reste", "autres images restent")
+    + " dans Frigate (images de caméra, photos que tu as ajoutées ou dont Bobine ignore l'origine) : il pourra encore la reconnaître. À supprimer dans Frigate si tu n'en veux plus." : "";
+  if (p.on && !await confirmBox("Écarter " + p.name + " de Frigate ?",
+    (p.ours ? "Bobine retire de Frigate " + plural(p.ours, "photo qu'elle y a envoyée", "photos qu'elle y a envoyées") + ", et n'en envoie plus."
+      : "Bobine ne lui enverra plus ses photos.") + kept + " Rien ne change dans Immich.", "Écarter")) return;
+  act("/api/frigate/include", {key: p.key, on: !p.on});
 }
 
 function historyRow(a, buttonLabel, undoPath = "/api/undo", customLabel = "") {
@@ -1939,6 +2244,25 @@ function renderStats(stats, wrong) {
       el("span", {className: "stat-label", textContent: it.label}))));
 }
 
+// Refaite seulement si les noms changent : la liste peut être ouverte.
+function drawWho() {
+  const names = data.names.filter((n) => !n.frigate).map((n) => n.name).sort((a, b) => a.localeCompare(b, "fr"));
+  if (whoNames !== names.join("\n")) {
+    whoNames = names.join("\n");
+    $("who").replaceChildren(el("option", {value: "", textContent: "Tout le monde"}), ...names.map((n) => el("option", {value: n, textContent: n})));
+  }
+  who = data.person;                           // renommée ou disparue : retour à tout le monde
+  $("who").value = who;
+  $("who").classList.toggle("on", Boolean(who));
+  $("who").hidden = $("cameras").hidden === false || !names.length || !data.ready;
+}
+
+function setWho(name) {
+  who = name;
+  $("who").blur();                             // rend le clavier aux raccourcis
+  load().catch(fail);
+}
+
 function draw() {
   const f = data.frigate;
   const chosen = (tab !== "cameras" || f) && tab || (data.strays.left ? "strays" : "groups");
@@ -1953,19 +2277,21 @@ function draw() {
   document.body.classList.toggle("is-working", Boolean(data.working || !data.ready || (cam && f && f.working)));
   $("liveBadge").hidden = !(data.working || (!data.ready && !data.error) || (cam && f && f.working));
   $("tabs").hidden = !data.ready;
-  $("helpBtn").hidden = false;
+  showTools(true);
+  $("refreshBtn").disabled = Boolean(data.working);
 
   setTabLabel($("tabStrays"), "Mal rangés", s.left);
   setTabLabel($("tabGroups"), "Sans nom", groupsCount);
   $("tabStrays").setAttribute("aria-pressed", String(wrong));
   $("tabGroups").setAttribute("aria-pressed", String(chosen === "groups"));
-  $("tabCameras").hidden = !f;
+  $("tabCameras").hidden = $("helpCam").hidden = !f;
   if (f) {
     setTabLabel($("tabCameras"), "Caméras", f.left);
     $("tabCameras").setAttribute("aria-pressed", String(cam));
   }
   $("cameras").hidden = !cam;
   $("sorting").hidden = cam;
+  drawWho();
 
   $("lead").textContent = !data.ready
     ? (data.error ? "" : "Bobine compare les empreintes des visages, un instant…")
@@ -1975,21 +2301,23 @@ function draw() {
           : f.error ? "La mise à jour de Frigate s'est arrêtée, je réessaierai."
             : f.working ? "Mise à jour de Frigate en cours…"
               : "Rien à vérifier. Les prochains visages apparaîtront ici.")
+      : who && !(wrong ? s : data).asked ? "Seulement " + who + "."
       : wrong
-        ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne."
+        ? (s.left ? plural(s.faces, "visage semble rangé", "visages semblent rangés") + " chez la mauvaise personne" + (who ? ", à propos de " + who : "") + "."
           : data.working ? "Recherche de nouveaux visages à vérifier…" : "Aucun visage ne semble mal rangé.")
-        : data.left ? plural(data.left, "groupe ressemble", "groupes ressemblent") + " à quelqu'un que tu as nommé."
+        : data.asked ? plural(data.asked, "groupe ressemble", "groupes ressemblent") + " à " + (who || "quelqu'un que tu as nommé") + "."
           : data.nameless ? plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent") + " à personne de connu. Les plus gros d'abord."
             : data.working ? "Recherche de la suite…" : "Tout est rangé. Bobine surveille les nouvelles photos.";
 
-  if (data.error) showError(data.error);
+  if (actError) showError(actError);
+  else if (data.error) showError(data.error);
   else if (cam && f.error) showError(f.error);
   else showError("");
 
   const key = q
     ? chosen + ":" + (cam ? q.id + ":" + q.guess : q.group + ":" + q.person)
     : (cam ? "cam:" + (f.on ? (f.error ? "err" : f.working ? "work" : "empty") : "off")
-      : (data.ready ? (data.working ? "working" : (wrong ? "strays-empty" : "groups-empty")) : "loading"));
+      : (data.ready ? (data.working ? "working" : (wrong ? "strays-empty:" : "groups-empty:") + who) : "loading"));
   if (key !== shown) {
     let node;
     if (q) {
@@ -2003,6 +2331,12 @@ function draw() {
       node = emptyCard("Un instant, je développe la pellicule…", "Je compare les visages déjà nommés avec ceux qui attendent un prénom.");
     } else if (data.working) {
       node = emptyCard("Je cherche la suite…", "De nouvelles comparaisons sont en cours en arrière-plan.");
+    } else if (who) {
+      node = emptyCard("Rien pour " + who, wrong ? "Aucun visage mal rangé ne concerne " + who + "."
+        : "Aucun groupe sans nom ne ressemble surtout à " + who + ".");
+      const allBtn = el("button", {type: "button", className: "b", textContent: "Voir tout le monde"});
+      allBtn.addEventListener("click", () => setWho(""));
+      node.append(allBtn);
     } else if (wrong) {
       node = emptyCard("Tout est à sa place !", "Aucun visage ne semble rangé chez la mauvaise personne.");
     } else {
@@ -2011,11 +2345,19 @@ function draw() {
     $("question").replaceChildren(node);
     shown = key;
   }
+  const next = ((cam ? f : wrong ? s : data).prefetch || []).filter((u) => !ready.has(u));
+  if (q && next.length) prefetch(next);
+
+  const paused = !cam && data.auto && (wrong ? s : data).paused;
+  $("paused").hidden = !paused;
+  $("paused").textContent = "Rangement automatique en pause : trop de personnes ont été confondues. Il reprendra après quelques « Oui » nets ; « Apprentissage par personne » montre qui est concerné.";
 
   if (cam) return drawCameras(f);
 
   $("mode").textContent = !data.auto
     ? "Rangement automatique coupé"
+    : paused
+      ? "Mode automatique en pause"
     : need
       ? "Encore " + plural(need, "« Oui »", "« Oui »") + " avant le mode auto"
       : "Mode automatique actif";
@@ -2041,11 +2383,37 @@ function draw() {
 
   const autos = data.autos || [];
   $("autoBox").hidden = !autos.length;
-  $("autoCount").textContent = String(autos.length);
-  const limitAutos = autoExpanded ? autos.length : 6;
-  $("autos").replaceChildren(...autos.slice(0, limitAutos).map((a) => historyRow(a, "Erreur")));
-  $("autoMoreWrap").hidden = autos.length <= 6;
-  $("autoMoreBtn").textContent = autoExpanded ? "Réduire" : "Voir tout (" + autos.length + ")";
+  $("autoCount").textContent = String(data.unseen);
+  $("autoCount").hidden = $("seenBtn").hidden = !data.unseen;
+  const news = autos.filter((a) => a.new).slice(0, 6);
+  $("autos").replaceChildren(...(autoExpanded ? autos : news).map((a) => historyRow(a, "Erreur")));
+  if (!autoExpanded && !news.length) $("autos").append(el("p", {className: "row-note", textContent: "Tout est vérifié."}));
+  $("autoMoreWrap").hidden = !autoExpanded && news.length === autos.length;
+  $("autoMoreBtn").textContent = autoExpanded ? "Réduire" : "Voir aussi les vérifiés";
+  if (!autoExpanded && data.unseen > news.length) $("autoMoreBtn").textContent = "Voir plus";
+
+  const {count, groups} = data.ignored;        // le dépliant lui-même n'est jamais refait : il reste ouvert
+  $("doubleBox").hidden = !data.doubles.length;
+  $("doubles").replaceChildren(...data.doubles.map((d) => {
+    const [a, b] = d.people, btn = el("button", {type: "button", className: "b sm", textContent: "Ce sont deux personnes"});
+    btn.addEventListener("click", () => act("/api/distinct", {a: a.id, b: b.id}));
+    const side = (p) => el("span", {className: "double-side"},
+      el("span", {className: "mini-stack"}, ...p.sample.map((f) => faceButton(f, p.name, "mini-btn"))),
+      el("span", {}, el("b", {textContent: p.name}), el("span", {className: "row-date", textContent: plural(p.count, "visage", "visages")}),
+        ...(immichLink("/people/" + p.id) ? [el("a", {className: "immich-link", href: immichLink("/people/" + p.id), target: "_blank", rel: "noopener noreferrer", textContent: "Immich ↗"})] : [])));
+    return el("div", {className: "row double-row"}, side(a), side(b),
+      el("div", {className: "double-end"}, el("span", {className: "row-date", textContent: d.name ? "Presque le même nom" : "Visages très proches"}), btn));
+  }));
+
+  $("ignoredBox").hidden = !count;
+  $("ignoredCount").textContent = String(count);
+  $("ignored").replaceChildren(...groups.map((g) => {
+    const btn = el("button", {type: "button", className: "b sm", textContent: "Rétablir"});
+    btn.addEventListener("click", () => act("/api/restore", {group: g.group}));
+    return el("div", {className: "row"},
+      el("div", {className: "mini-stack"}, ...g.sample.map((f) => faceButton(f, "Groupe ignoré", "mini-btn"))),
+      el("div", {className: "row-body"}, el("div", {className: "row-title", textContent: plural(g.count, "visage", "visages")})), btn);
+  }));
 
   const recent = data.recent || [];
   $("recentBox").hidden = !recent.length;
@@ -2053,22 +2421,103 @@ function draw() {
   $("recent").replaceChildren(...recent.map((a) => historyRow(a, "Annuler")));
 }
 
+function learnLine(label, p, all, unit) {
+  const text = {
+    few: "encore " + plural(p.need, "« Oui »", "« Oui »") + " avant l'automatique",
+    waiting: all.paused ? "en pause, comme tout le monde" : "prête, il manque des « Oui » ailleurs",
+    auto: "automatique dès " + p.alike + " " + unit,
+    held: "retenue par un « Non » : automatique dès " + p.alike + " " + unit
+  }[p.state];
+  const rivals = p.rivals.map(([name, n]) => " · " + plural(n, "cas te revient", "cas te reviennent") + ", trop proche de " + name);
+  return el("span", {className: "learn-line"}, el("b", {textContent: label + " : "}), text + rivals.join(""));
+}
+
+async function loadLearning() {
+  if (!$("learnBox").open) return;
+  const all = await call("/api/learning"), rank = (p) => Math.min(...[p.groups, p.strays].map((k) => k.state === "held" ? 0 : k.rivals.length ? 1 : k.state === "auto" ? 2 : 3));
+  $("learnNote").textContent = !data.auto ? "Le rangement automatique est coupé : tout t'est demandé."
+    : "Plus le pourcentage est haut, plus Bobine est exigeante avant de ranger sans demander.";
+  $("learn").replaceChildren(...all.people.sort((a, b) => rank(a) - rank(b)).map((p) =>
+    el("div", {className: "row"}, portrait(p),
+      el("div", {className: "row-body"}, el("div", {className: "row-title", textContent: p.name}),
+        learnLine("Sans nom", p.groups, all.groups, "% de ressemblance"),
+        learnLine("Mal rangés", p.strays, all.strays, "% d'écart entre les deux personnes")),
+      ...["groups", "strays"].filter((k) => p[k].state === "held").map((k) => {
+        const btn = el("button", {type: "button", className: "b sm", textContent: "Oublier la retenue"});
+        btn.title = k === "groups" ? "Pour les groupes sans nom" : "Pour les visages mal rangés";
+        btn.addEventListener("click", () => forgive(p.name, k === "strays"));
+        return btn;
+      }))));
+}
+
+async function forgive(name, moved) {
+  if (await confirmBox("Oublier la retenue de " + name + " ?",
+    "À faire seulement si la personne confondue avec " + name + " a maintenant un nom dans Immich : sinon Bobine refera la même erreur. "
+    + "Il faudra 3 nouveaux « Oui » avant l'automatique. Les groupes déjà refusés le restent.", "Oublier")) act("/api/forgive", {name, moved});
+}
+
+const ready = new Set();   // images déjà demandées d'avance
+
+// Une à la fois, après celles de la carte : passer à la suivante est alors immédiat.
+async function prefetch(urls) {
+  const card = shown, current = [...$("question").querySelectorAll("img")].filter((i) => i.loading !== "lazy" || i.getBoundingClientRect().top < innerHeight);
+  const loaded = (img) => new Promise((done) => {
+    if (img.complete) return done();
+    img.addEventListener("load", done, {once: true});
+    img.addEventListener("error", done, {once: true});
+  });
+  await Promise.race([Promise.all(current.map(loaded)), new Promise((done) => setTimeout(done, 4000))]);
+  for (const url of urls) {
+    if (shown !== card || document.hidden) return;             // déjà ailleurs
+    if (ready.has(url)) continue;
+    ready.add(url);
+    await loaded(Object.assign(new Image(), {fetchPriority: "low", src: url}));
+  }
+}
+
 async function load() {
-  data = await call("/api/state");
+  const turn = ++asked, again = (ms) => { pollTimer = setTimeout(() => load().catch(fail), ms); };
+  clearTimeout(pollTimer);
+  let next;
+  try {
+    next = await call("/api/state" + (who ? "?person=" + encodeURIComponent(who) : ""));
+  } catch (e) {
+    if (turn === asked && $("login").hidden) again(10000);     // coupure passagère
+    throw e;
+  }
+  if (turn !== asked) return;                  // une lecture plus récente est partie
+  data = next;
   $("login").hidden = true;
   $("app").hidden = false;
   draw();
-  clearTimeout(pollTimer);
-  if (data.working || (data.frigate && data.frigate.working)) {
-    pollTimer = setTimeout(() => load().catch(fail), data.working ? 2500 : 5000);
-  }
+  loadLearning().catch(() => {});              // des panneaux, pas l'essentiel
+  loadCamPeople().catch(() => {});
+  if (data.working) again(2500);
+  else if (data.frigate && data.frigate.working) again(5000);
+  else if (data.error) again(30000);
 }
 
 $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
 $("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
 $("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
 $("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("camPeopleBox").addEventListener("toggle", () => loadCamPeople().catch(fail));
+$("learnBox").addEventListener("toggle", () => loadLearning().catch(fail));
+$("who").addEventListener("change", () => setWho($("who").value));
+$("seenBtn").addEventListener("click", () => act("/api/seen", {last: data.autos[0].id}));
 $("autoMoreBtn").addEventListener("click", () => { autoExpanded = !autoExpanded; draw(); });
+
+$("refreshBtn").addEventListener("click", async () => {
+  $("refreshBtn").disabled = true;
+  try {
+    toast((await call("/api/refresh", {})).said);
+    await load();
+  } catch (e) {
+    $("refreshBtn").disabled = false;
+    fail(e);
+  }
+});
+$("logoutBtn").addEventListener("click", () => call("/api/logout", {}).then(() => location.reload(), fail));
 
 $("login").querySelector("form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2085,9 +2534,9 @@ $("login").querySelector("form").addEventListener("submit", async (e) => {
 document.addEventListener("keydown", (e) => {
   if ($("app").hidden || busy) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if ($("lightbox").open || $("helpModal").open) return;
+  if (document.querySelector("dialog[open]")) return;
   const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if ((tag === "INPUT" && e.target.type !== "checkbox") || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key.toLowerCase();
   if (k === "?") { e.preventDefault(); openModal($("helpModal")); return; }
   if (k === "1" && !$("tabs").hidden) { tab = "strays"; draw(); return; }
@@ -2096,9 +2545,11 @@ document.addEventListener("keydown", (e) => {
   if (k === "z") {
     const camActive = tab === "cameras" && data && data.frigate;
     const recentList = camActive ? (data.frigate.recent || []) : ((data && data.recent) || []);
-    const targetId = (!$("toast").hidden && lastUndoId) || (recentList[0] && recentList[0].id);
-    const targetPath = (!$("toast").hidden && lastUndoId) ? lastUndoPath : (camActive ? "/api/frigate/undo" : "/api/undo");
-    if (targetId) { e.preventDefault(); $("toast").hidden = true; act(targetPath, {id: targetId}); }
+    const target = lastUndo !== undefined ? lastUndo
+      : recentList[0] && {id: recentList[0].id, path: camActive ? "/api/frigate/undo" : "/api/undo"};
+    e.preventDefault();
+    if (target) { $("toast").hidden = true; act(target.path, {id: target.id}); }
+    else toast("Rien à annuler.");
     return;
   }
   const qRoot = $("question");
@@ -2108,6 +2559,8 @@ document.addEventListener("keydown", (e) => {
   } else if (k === "n" || e.key === "ArrowLeft") {
     const btn = qRoot.querySelector('button[data-key="left"]');
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  } else if (k === "a") {
+    if (qRoot.querySelector(".add-form")) { e.preventDefault(); openPicker(); }
   } else if (k === "i") {
     const btn = qRoot.querySelector('button[data-key="unknown"]');
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
@@ -2116,6 +2569,53 @@ document.addEventListener("keydown", (e) => {
     if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
   }
 });
+
+// Glisser à droite ou à gauche : comme → et ←, avec les boutons de la carte.
+const SWIPE = 80, EDGE = 24;                   // pixels ; les bords servent au « retour » du téléphone
+let drag = null;
+
+function endDrag() {
+  if (!drag) return;
+  drag.card.style.transform = "";
+  $("swipeHint").hidden = true;
+  drag = null;
+}
+
+$("question").addEventListener("touchstart", (e) => {
+  endDrag();
+  const {clientX: x, clientY: y} = e.touches[0], card = $("question").querySelector(".question-card");
+  if (e.touches.length > 1 || busy || !card || document.querySelector("dialog[open]")
+    || x < EDGE || x > innerWidth - EDGE || e.target.closest(".add-form")) return;
+  drag = {x, y, card, moving: false, btn: null};
+}, {passive: true});
+
+$("question").addEventListener("touchmove", (e) => {
+  if (!drag) return;
+  const dx = e.touches[0].clientX - drag.x, dy = e.touches[0].clientY - drag.y;
+  if (e.touches.length > 1 || busy || !drag.card.isConnected) return endDrag();
+  if (!drag.moving) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return endDrag();      // fait défiler la page
+    if (Math.abs(dx) < 12 || Math.abs(dx) <= 2 * Math.abs(dy)) return;
+    drag.moving = true;
+  }
+  const side = dx > 0 ? "right" : "left", btn = drag.card.querySelector('button[data-key="' + side + '"]'), hint = $("swipeHint");
+  const armed = Math.abs(dx) >= SWIPE && Math.abs(dx) > 2 * Math.abs(dy);
+  drag.btn = armed ? btn : null;
+  hint.hidden = !btn;
+  if (!btn) return;                            // « Qui est-ce ? » : ni oui ni non
+  hint.textContent = btn.firstChild.textContent;
+  hint.className = "swipe-hint " + side + (armed ? " armed" : "");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) drag.card.style.transform = "translateX(" + Math.max(-60, Math.min(60, dx / 2)) + "px)";
+}, {passive: true});
+
+$("question").addEventListener("touchend", (e) => {
+  if (!drag) return;
+  const {btn, moving} = drag;
+  endDrag();
+  if (moving && e.cancelable) e.preventDefault();              // pas de clic sur la photo sous le doigt
+  if (btn && btn.isConnected && !btn.disabled && !busy) btn.click();
+});
+$("question").addEventListener("touchcancel", endDrag);
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !$("app").hidden) load().catch(fail);

@@ -11,8 +11,14 @@ services:
       DB_USERNAME: ${DB_USERNAME}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_DATABASE_NAME: ${DB_DATABASE_NAME}
+      # Facultatif, pour les liens « Ouvrir dans Immich » (adresse vue du navigateur) :
+      # IMMICH_PUBLIC_URL: https://photos.exemple.fr
       # Facultatif, si Frigate tourne sur le même réseau Docker (port interne) :
       # FRIGATE_URL: http://frigate:5000
+      # Facultatif, pour les notifications par ntfy (jeton seulement si le sujet est protégé) :
+      # NTFY_URL: https://ntfy.sh
+      # NTFY_TOPIC: un-nom-difficile-a-deviner
+      # NTFY_TOKEN: ${NTFY_TOKEN}
     volumes:
       - ./bobine:/config            # réponses, clé d'API Immich de chaque compte
     ports:

@@ -23,6 +23,7 @@ TOLERANCE = 0.02       # un « non » sur 50 « oui » n'arrête pas tout
 AUTO_MAX = 0.60        # jamais automatique au-delà, quoi qu'il arrive
 ASK_MAX = 0.72         # au-delà, la suggestion n'aide plus
 RUNNER_UP = 0.08       # écart exigé avec la deuxième personne (frères, sœurs)
+ALSO = 0.12            # autres personnes montrées à côté de la suggestion : au plus à cet écart
 OWN_NO = 0.03          # rester en deçà du « non » le plus net de cette personne
 PERSON_YES = 3         # « oui » pour une personne avant de la ranger seule
 CONTROL = 15           # une fusion automatique sur 15 est quand même demandée
@@ -33,6 +34,7 @@ class Answer(NamedTuple):
     distance: float
     person: str        # nom, en minuscules
     ok: bool
+    forgiven: bool = False   # d'avant une remise à zéro de la retenue de cette personne
 
 
 class Match(NamedTuple):
@@ -42,6 +44,8 @@ class Match(NamedTuple):
     distance: float
     runner_up: float   # distance de la meilleure personne d'un AUTRE nom
     together: bool     # vus ensemble sur une même photo
+    others: Tuple[str, ...] = ()   # autres personnes possibles, au plus deux
+    rival: str = ""    # nom de celle de runner_up
 
 
 def distances(faces: np.ndarray, person: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -78,8 +82,23 @@ def limit(answers: Sequence[Answer], cap: float = AUTO_MAX) -> Tuple[Optional[fl
     return min(yes[-1 - BEYOND], cap), 0
 
 
+def paused(answers: Sequence[Answer]) -> bool:
+    """Assez de « oui », mais des confusions chez plusieurs personnes arrêtent tout."""
+    return limit(answers)[0] is None and sum(a.ok for a in answers) >= NEED
+
+
+def standing(answers: Sequence[Answer], name: str, top: Optional[float]) -> Tuple[str, Optional[float], int]:
+    """Où en est une personne : (état, sa limite, « oui » encore nécessaires)."""
+    own = person_limit(answers, name, AUTO_MAX if top is None else top)
+    if own is None:
+        return "few", None, PERSON_YES - sum(a.ok and not a.forgiven for a in answers if a.person == name.casefold())
+    if top is None:
+        return "waiting", None, 0
+    return ("held" if own < top else "auto"), own, 0
+
+
 def person_limit(answers: Sequence[Answer], name: str, top: float) -> Optional[float]:
-    own = [a for a in answers if a.person == name.casefold()]
+    own = [a for a in answers if a.person == name.casefold() and not a.forgiven]
     if sum(a.ok for a in own) < PERSON_YES:
         return None
     return min([top] + [a.distance - OWN_NO for a in own if not a.ok])
@@ -116,6 +135,18 @@ def order(matches: List[Match], answers: Sequence[Answer], top: Optional[float])
     return [first] + [m for m in todo if m is not first]
 
 
+def coming(matches: List[Match], answers: Sequence[Answer], cap: float = AUTO_MAX, alone=None) -> List[Match]:
+    """Questions suivantes, après un « oui » puis après un « non » à la première ;
+    ``alone`` : ce qui serait alors rangé sans être demandé."""
+    asked, out = order(matches, answers, limit(answers, cap)[0]), []
+    for ok in (True, False):
+        if len(asked) > 1:
+            said = [*answers, Answer(asked[0].distance, asked[0].name.casefold(), ok)]
+            top = limit(said, cap)[0]
+            out += order([m for m in asked[1:] if not (alone and alone(m, said, top))], said, top)[:1]
+    return out
+
+
 def selftest() -> None:
     A = lambda d, ok=True, p="léa": Answer(d, p, ok)
     yes = [A(.20 + i / 100) for i in range(20)]
@@ -130,6 +161,14 @@ def selftest() -> None:
     assert limit(many + [A(.27, False)])[0] > .28             # erreur isolée tolérée
     assert person_limit(yes, "Léa", .29) == .29 and person_limit(yes, "Tom", .29) is None
     assert abs(person_limit(yes + [A(.3, False)], "Léa", .29) - .27) < 1e-9
+    assert paused(yes + twice) and not paused(yes) and not paused(yes[:5] + twice)
+    assert standing(yes, "Léa", .29) == ("auto", .29, 0) and standing(yes[:1], "Léa", None) == ("few", None, 2)
+    assert standing(yes[:5], "Léa", None)[0] == "waiting" and standing(yes, "Tom", .29) == ("few", None, 3)
+    assert standing(yes + twice[:1], "Léa", .29)[0] == "held"
+    old = [a._replace(forgiven=True) for a in yes + twice]          # remise à zéro : la personne repart de rien...
+    assert person_limit(old, "Léa", .29) is None and standing(old, "Léa", .29) == ("few", None, 3)
+    assert person_limit(old + yes[:2], "Léa", .29) is None and person_limit(old + yes[:3], "Léa", .29) == .29
+    assert proven(old) == proven(yes + twice) and paused(old)       # ... mais l'arrêt général tient
     g = "00000001-0000-4000-8000-000000000000"
     m = Match(g, "p", "Léa", .25, .5, False)
     assert automatic(m, yes, .29) and not automatic(m, yes, None) and not automatic(m, [], .29)
@@ -143,6 +182,13 @@ def selftest() -> None:
     assert .3 < order(ms, [A(.3), A(.4, False), A(.41, False, "tom")], None)[0].distance < .41
     assert order(ms, [A(.3), A(.25, False)], None)[0].distance > .305     # un sosie : on continue
     assert order(ms, yes, .29)[0].distance == .2 and order([], yes, .29) == []
+    for said in ([], [A(.3)], [A(.3), A(.4, False), A(.41, False, "tom")], yes[:-1], yes):
+        rest = order(ms, said, limit(said)[0])               # la suite prévue est bien la suite
+        head = rest.pop(0)
+        after = [[*said, A(head.distance, ok)] for ok in (True, False)]
+        assert coming(ms, said) == [order(rest, a, limit(a)[0])[0] for a in after]
+    assert coming(ms[:1], []) == coming([], []) == []
+    assert all(m.group not in ("0", "1", "2") for m in coming(ms, yes, alone=lambda m, *_: m.group in "012"))
     rng = np.random.default_rng(0)
     p = rng.normal(size=(5, 512))
     p /= np.linalg.norm(p, axis=1, keepdims=True)
