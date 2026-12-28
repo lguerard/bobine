@@ -118,6 +118,18 @@ def order(matches: List[Match], answers: Sequence[Answer], top: Optional[float])
     return [first] + [m for m in todo if m is not first]
 
 
+def coming(matches: List[Match], answers: Sequence[Answer], cap: float = AUTO_MAX, alone=None) -> List[Match]:
+    """Questions suivantes, après un « oui » puis après un « non » à la première ;
+    ``alone`` : ce qui serait alors rangé sans être demandé."""
+    asked, out = order(matches, answers, limit(answers, cap)[0]), []
+    for ok in (True, False):
+        if len(asked) > 1:
+            said = [*answers, Answer(asked[0].distance, asked[0].name.casefold(), ok)]
+            top = limit(said, cap)[0]
+            out += order([m for m in asked[1:] if not (alone and alone(m, said, top))], said, top)[:1]
+    return out
+
+
 def selftest() -> None:
     A = lambda d, ok=True, p="léa": Answer(d, p, ok)
     yes = [A(.20 + i / 100) for i in range(20)]
@@ -145,6 +157,13 @@ def selftest() -> None:
     assert .3 < order(ms, [A(.3), A(.4, False), A(.41, False, "tom")], None)[0].distance < .41
     assert order(ms, [A(.3), A(.25, False)], None)[0].distance > .305     # un sosie : on continue
     assert order(ms, yes, .29)[0].distance == .2 and order([], yes, .29) == []
+    for said in ([], [A(.3)], [A(.3), A(.4, False), A(.41, False, "tom")], yes[:-1], yes):
+        rest = order(ms, said, limit(said)[0])               # la suite prévue est bien la suite
+        head = rest.pop(0)
+        after = [[*said, A(head.distance, ok)] for ok in (True, False)]
+        assert coming(ms, said) == [order(rest, a, limit(a)[0])[0] for a in after]
+    assert coming(ms[:1], []) == coming([], []) == []
+    assert all(m.group not in ("0", "1", "2") for m in coming(ms, yes, alone=lambda m, *_: m.group in "012"))
     rng = np.random.default_rng(0)
     p = rng.normal(size=(5, 512))
     p /= np.linalg.norm(p, axis=1, keepdims=True)

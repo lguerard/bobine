@@ -2161,6 +2161,8 @@ function draw() {
     $("question").replaceChildren(node);
     shown = key;
   }
+  const next = ((cam ? f : wrong ? s : data).prefetch || []).filter((u) => !ready.has(u));
+  if (q && next.length) prefetch(next);
 
   if (cam) return drawCameras(f);
 
@@ -2201,6 +2203,25 @@ function draw() {
   $("recentBox").hidden = !recent.length;
   $("recentCount").textContent = String(recent.length);
   $("recent").replaceChildren(...recent.map((a) => historyRow(a, "Annuler")));
+}
+
+const ready = new Set();   // images déjà demandées d'avance
+
+// Une à la fois, après celles de la carte : passer à la suivante est alors immédiat.
+async function prefetch(urls) {
+  const card = shown, current = [...$("question").querySelectorAll("img")].filter((i) => i.loading !== "lazy" || i.getBoundingClientRect().top < innerHeight);
+  const loaded = (img) => new Promise((done) => {
+    if (img.complete) return done();
+    img.addEventListener("load", done, {once: true});
+    img.addEventListener("error", done, {once: true});
+  });
+  await Promise.race([Promise.all(current.map(loaded)), new Promise((done) => setTimeout(done, 4000))]);
+  for (const url of urls) {
+    if (shown !== card || document.hidden) return;             // déjà ailleurs
+    if (ready.has(url)) continue;
+    ready.add(url);
+    await loaded(Object.assign(new Image(), {fetchPriority: "low", src: url}));
+  }
 }
 
 async function load() {

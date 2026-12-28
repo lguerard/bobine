@@ -17,6 +17,7 @@ from bobine import app, immich
 from bobine.app import Account
 from bobine.fake import FakeImmich
 from bobine.link import UserError
+from bobine.strays import spread
 
 
 def run() -> None:
@@ -100,6 +101,14 @@ def test_account() -> None:
         state = look()
         assert {(m.group, m.name) for m in account.matches} == {(g_lea, "Léa"), (g_tom, "Tom")}
         assert account.unmatched == [g_zoe] and state["left"] == 2 and state["strays"]["left"] == 1
+        # La suite est chargée d'avance : ici, l'autre groupe, puis celui qui ne ressemble à personne.
+        first = state["question"]["group"]
+        after = {g_lea: g_tom, g_tom: g_lea}[first]
+        assert {f"/face/{f}" for f in box.inside(after)} <= set(state["prefetch"])
+        assert not {f"/face/{f}" for f in box.inside(first)} & set(state["prefetch"])
+        account.saved["later"][after] = time.time() + 60
+        assert account.state()["prefetch"] == [f"/face/{f}" for f in spread(box.inside(g_zoe), 4)]
+        account.saved["later"].clear()
         # Oui, puis annulé : le groupe revient, sous un autre identifiant.
         done = account.answer(g_lea, p_lea, "yes")
         assert len(box.inside(p_lea)) == 15 and g_lea not in box.people[user]

@@ -678,14 +678,27 @@ class Account:
         todo = [s for s in self.strays if not later & set(s.faces)]
         lost = sorted((s for s in todo if not s.person), key=lambda s: -len(s.faces))
         asked = learn.order([s for s in todo if s.person], lessons, top) + lost
-        question = None
-        if asked:
-            s = asked[0]
-            question = {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
-                        "person": s.person, "name": s.name, "from": s.owner, "owner": self.people[s.owner].name,
-                        "near": self.closest(s.faces, s.person) if s.person else [],
-                        "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
-        return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need, "question": question}
+        show = lambda s: {"group": s.faces[0], "count": len(s.faces), "faces": spread(s.faces, 8),
+                          "person": s.person, "name": s.name, "from": s.owner, "owner": self.people[s.owner].name,
+                          "near": self.closest(s.faces, s.person) if s.person else [],
+                          "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
+        named = asked[:len(asked) - len(lost)]
+        after = learn.coming(named, lessons, 1 - strays.AUTO_GAIN, self.saved["auto"] and strays.automatic)
+        return {"left": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need,
+                "question": show(asked[0]) if asked else None,
+                "prefetch": self.images(map(show, after or lost[not named:][:1]))}
+
+    def group_question(self, group: str, match: Optional[Match]) -> Dict:
+        ids = [f.id for f in self.groups[group]]
+        return {"group": group, "photos": len({f.asset for f in self.groups[group]}), "faces": spread(ids, 4),
+                "person": match.person if match else "", "name": match.name if match else "",
+                "near": self.near(match) if match else [], "others": self.choices(ids, match.others) if match else []}
+
+    @staticmethod
+    def images(questions) -> List[str]:
+        """Images des questions suivantes, à charger d'avance."""
+        return list(dict.fromkeys(f if f[0] == "/" else f"/face/{f}" for q in questions
+                                  for f in q["faces"] + q["near"] + q.get("own", [])))
 
     def state(self) -> Dict:
         with self.lock:
@@ -695,15 +708,10 @@ class Account:
             top, need = learn.limit(lessons)
             asked = learn.order([m for m in self.matches if m.group not in later], lessons, top)
             unmatched = [g for g in self.unmatched if g not in later]
-            question = None
-            if asked or unmatched:
-                match = asked[0] if asked else None
-                group = match.group if match else unmatched[0]
-                question = {"group": group, "photos": len({f.asset for f in self.groups[group]}),
-                            "faces": [f.id for f in spread(self.groups[group], 4)],
-                            "person": match.person if match else "", "name": match.name if match else "",
-                            "near": self.near(match) if match else [],
-                            "others": self.choices([f.id for f in self.groups[group]], match.others) if match else []}
+            question = self.group_question(asked[0].group, asked[0]) if asked \
+                else self.group_question(unmatched[0], None) if unmatched else None
+            after = [(m.group, m) for m in learn.coming(asked, lessons, alone=self.saved["auto"] and learn.automatic)] \
+                or [(g, None) for g in unmatched[not asked:][:1]]
             answers = self.saved["answers"]
             auto = [a for a in answers if a["auto"]]
             linked = {a["also"] for a in answers}      # le « non » d'une même réponse s'annule avec elle
@@ -715,6 +723,7 @@ class Account:
                     "immich": immich.PUBLIC_URL,
                     "auto": self.saved["auto"], "need": need, "of": learn.NEED,
                     "left": len(asked), "nameless": len(unmatched), "question": question,
+                    "prefetch": self.images(self.group_question(*x) for x in after),
                     "names": self.known(),
                     "frigate": self.link.state() if link_allowed(self) else None,
                     "strays": {**self.stray_question(later),

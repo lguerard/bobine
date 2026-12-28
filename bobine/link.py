@@ -711,6 +711,7 @@ class Link:
                 "people": len(folders), "photos": sum(map(len, folders.values())),
                 "left": len(self.questions) if self.on else 0,
                 "question": self.view(self.questions[0]) if self.on and self.questions else None,
+                "prefetch": self.account.images(map(self.view, self.questions[1:2])) if self.on else [],
                 "off": [{"key": k, "name": self.shown(k)} for k in self.data["off"]],
                 "log": self.data["log"][:-7:-1],
                 "recent": [{k: e[k] for k in ("id", "at", "label")} | {
