@@ -39,6 +39,7 @@ PORT = int(os.environ.get("BOBINE_PORT") or 8103)
 VERSION = os.environ.get("BOBINE_VERSION") or "dev"
 SESSION_DAYS = 180
 REFRESH = 3600             # nouvelles photos, noms donnés dans Immich
+RETRY = 300                # après une erreur (base pas encore démarrée...)
 PER_GROUP = 12             # visages comparés par groupe sans nom
 PER_PERSON = 300           # et par personne, étalés dans le temps, sans les suspects
 LATER = 30 * 86400         # « je ne sais pas » : redemandé dans un mois
@@ -664,6 +665,7 @@ class Account:
                             "near": self.near(match) if match else []}
             answers = self.saved["answers"]
             auto = [a for a in answers if a["auto"]]
+            linked = {a["also"] for a in answers}      # le « non » d'une même réponse s'annule avec elle
             show = lambda a: {"from_name": "", **{k: v for k, v in a.items() if k in (
                 "id", "at", "name", "ok", "done", "sample", "undone", "from_name")}}
             group_autos = [a for a in auto if not a.get("from")]
@@ -686,7 +688,12 @@ class Account:
                               "wrong": sum(a["undone"] for a in group_autos),
                               "you": sum(a["done"] == "merge" and not a["auto"] and not a["undone"] for a in answers)},
                     "autos": [show(a) for a in reversed(auto) if not a["undone"] and a["faces"]][:40],
-                    "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]][:6]}
+                    "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]
+                               and a["id"] not in linked][:6]}
+
+    def due(self) -> bool:
+        return bool(self.saved["key"]) and (
+            self.dirty or time.time() - self.checked > (RETRY if self.error else REFRESH))
 
     def work(self) -> None:
         self.working, self.dirty = True, False
@@ -747,7 +754,7 @@ def worker() -> None:
         _wake.clear()
         time.sleep(1)                          # plusieurs réponses à la suite : une comparaison
         for account in list(_accounts.values()):
-            if account.saved["key"] and (account.dirty or time.time() - account.checked > REFRESH):
+            if account.due():
                 account.work()
                 account.link.again = True
             if account.link.on and account.link.again and account.ready and not account.error:
@@ -977,6 +984,12 @@ def selftest() -> None:
         assert account.lessons() == [Answer(.25, "léa", False), Answer(.5, "léa", False)]
         assert account.rejected() == {"g2": {"léa"}, "g3": {"léa"}}
         assert Account(user).saved["next"] == 7
+        yes["also"] = account.note("g9", "p", "Léa", .5, False)["id"]    # annulé avec l'autre, pas seul
+        assert yes["also"] not in {a["id"] for a in account.state()["recent"]}
+        account.saved["key"], account.dirty, account.checked = "k", False, now - RETRY - 60
+        assert not account.due()
+        account.error = "La base ne répond pas"
+        assert account.due()
         # Renommée pendant un arrêt : les « non » restent, y compris pour son homonyme d'alors.
         P, F = immich.Person, immich.Face
         account = Account(user)

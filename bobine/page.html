@@ -1476,7 +1476,7 @@ dialog::backdrop {
       <li><span>Inconnu</span><span class="shortcut-keys"><kbd>I</kbd></span></li>
       <li><span>Plus tard</span><span class="shortcut-keys"><kbd>P</kbd></span></li>
       <li><span>Annuler la dernière action</span><span class="shortcut-keys"><kbd>Z</kbd></span></li>
-      <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd></span></li>
+      <li><span>Changer d'onglet</span><span class="shortcut-keys"><kbd>1</kbd><kbd>2</kbd><kbd id="helpCam" hidden>3</kbd></span></li>
       <li><span>Afficher cette aide</span><span class="shortcut-keys"><kbd>?</kbd></span></li>
       <li><span>Fermer une fenêtre</span><span class="shortcut-keys"><kbd>Échap</kbd></span></li>
     </ul>
@@ -1487,7 +1487,8 @@ dialog::backdrop {
 "use strict";
 const $ = (id) => document.getElementById(id);
 let data = null, tab = "", shown = "", toastTimer = 0, pollTimer = 0;
-let autoExpanded = false, lastUndoId = null, lastUndoPath = "/api/undo", busy = false;
+let autoExpanded = false, busy = false, asked = 0, actError = "";
+let lastUndo;   // {id, path} ; null : la dernière réponse ne s'annule pas ; undefined : voir l'historique
 
 function el(tag, props = {}, ...kids) {
   const node = Object.assign(document.createElement(tag), props);
@@ -1529,9 +1530,8 @@ function showError(msg) {
   $("errorBox").hidden = !msg;
 }
 
-const fail = (e) => {
-  showError(e instanceof TypeError ? "Le serveur ne répond pas." : (e && e.message) || "Erreur.");
-};
+const errorText = (e) => e instanceof TypeError ? "Le serveur ne répond pas." : (e && e.message) || "Erreur.";
+const fail = (e) => showError(errorText(e));
 
 const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
 
@@ -1592,10 +1592,8 @@ function toast(text, id, path) {
   $("toastMsg").textContent = text;
   const undoBtn = $("toastUndo");
   undoBtn.hidden = !id;
-  lastUndoId = id || null;
-  lastUndoPath = (path && path.includes("frigate")) ? "/api/frigate/undo" : "/api/undo";
   undoBtn.textContent = "Annuler (Z)";
-  undoBtn.onclick = id ? () => { box.hidden = true; act(lastUndoPath, {id}); } : null;
+  undoBtn.onclick = id ? () => { box.hidden = true; act(path, {id}); } : null;
   box.hidden = false;
   void box.offsetWidth;
   box.classList.add("is-running");
@@ -1605,11 +1603,14 @@ function toast(text, id, path) {
 async function act(path, body) {
   busy = true;
   document.querySelectorAll("#app button").forEach((b) => { b.disabled = true; });
+  actError = "";
   showError("");
   let error = null;
   try {
+    if (path.endsWith("/undo")) lastUndo = undefined;
     const r = await call(path, body);
-    if (r.said) toast(r.said, r.undo, path);
+    if (path.endsWith("/answer")) lastUndo = r.undo ? {id: r.undo, path: path.replace("answer", "undo")} : null;
+    if (r.said) toast(r.said, r.undo, lastUndo && lastUndo.path);
   } catch (e) {
     error = e;
   }
@@ -1618,7 +1619,8 @@ async function act(path, body) {
   busy = false;
   document.querySelectorAll("#app button").forEach((b) => { b.disabled = false; });
   if (error) {
-    fail(error);
+    actError = errorText(error);               // reste affichée jusqu'à la prochaine action
+    showError(actError);
     window.scrollTo({top: 0, behavior: "smooth"});
   }
 }
@@ -1932,7 +1934,7 @@ function draw() {
   setTabLabel($("tabGroups"), "Sans nom", groupsCount);
   $("tabStrays").setAttribute("aria-pressed", String(wrong));
   $("tabGroups").setAttribute("aria-pressed", String(chosen === "groups"));
-  $("tabCameras").hidden = !f;
+  $("tabCameras").hidden = $("helpCam").hidden = !f;
   if (f) {
     setTabLabel($("tabCameras"), "Caméras", f.left);
     $("tabCameras").setAttribute("aria-pressed", String(cam));
@@ -1955,7 +1957,8 @@ function draw() {
           : data.nameless ? plural(data.nameless, "groupe ne ressemble", "groupes ne ressemblent") + " à personne de connu. Les plus gros d'abord."
             : data.working ? "Recherche de la suite…" : "Tout est rangé. Bobine surveille les nouvelles photos.";
 
-  if (data.error) showError(data.error);
+  if (actError) showError(actError);
+  else if (data.error) showError(data.error);
   else if (cam && f.error) showError(f.error);
   else showError("");
 
@@ -2027,14 +2030,23 @@ function draw() {
 }
 
 async function load() {
-  data = await call("/api/state");
+  const turn = ++asked, again = (ms) => { pollTimer = setTimeout(() => load().catch(fail), ms); };
+  clearTimeout(pollTimer);
+  let next;
+  try {
+    next = await call("/api/state");
+  } catch (e) {
+    if (turn === asked && $("login").hidden) again(10000);     // coupure passagère
+    throw e;
+  }
+  if (turn !== asked) return;                  // une lecture plus récente est partie
+  data = next;
   $("login").hidden = true;
   $("app").hidden = false;
   draw();
-  clearTimeout(pollTimer);
-  if (data.working || (data.frigate && data.frigate.working)) {
-    pollTimer = setTimeout(() => load().catch(fail), data.working ? 2500 : 5000);
-  }
+  if (data.working) again(2500);
+  else if (data.frigate && data.frigate.working) again(5000);
+  else if (data.error) again(30000);
 }
 
 $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
@@ -2060,7 +2072,7 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if ($("lightbox").open || $("helpModal").open) return;
   const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if ((tag === "INPUT" && e.target.type !== "checkbox") || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key.toLowerCase();
   if (k === "?") { e.preventDefault(); $("helpModal").showModal(); return; }
   if (k === "1" && !$("tabs").hidden) { tab = "strays"; draw(); return; }
@@ -2069,9 +2081,11 @@ document.addEventListener("keydown", (e) => {
   if (k === "z") {
     const camActive = tab === "cameras" && data && data.frigate;
     const recentList = camActive ? (data.frigate.recent || []) : ((data && data.recent) || []);
-    const targetId = (!$("toast").hidden && lastUndoId) || (recentList[0] && recentList[0].id);
-    const targetPath = (!$("toast").hidden && lastUndoId) ? lastUndoPath : (camActive ? "/api/frigate/undo" : "/api/undo");
-    if (targetId) { e.preventDefault(); $("toast").hidden = true; act(targetPath, {id: targetId}); }
+    const target = lastUndo !== undefined ? lastUndo
+      : recentList[0] && {id: recentList[0].id, path: camActive ? "/api/frigate/undo" : "/api/undo"};
+    e.preventDefault();
+    if (target) { $("toast").hidden = true; act(target.path, {id: target.id}); }
+    else toast("Rien à annuler.");
     return;
   }
   const qRoot = $("question");
