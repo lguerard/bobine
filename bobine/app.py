@@ -423,6 +423,12 @@ class Account:
     def nudge() -> None:
         _wake.set()
 
+    def set_auto(self, on: bool) -> None:
+        with self.lock:
+            self.saved["auto"] = on
+            self.save()
+        self.wake()
+
     def answer(self, group: str, person: str, kind: str, raw_name="") -> Dict:
         with self.lock:
             stray = next((s for s in self.strays if s.faces[0] == group), None)
@@ -748,6 +754,33 @@ def link_allowed(account: Account) -> bool:
     return bool(frigate.URL) and not any(a.link.on for a in _accounts.values() if a is not account)
 
 
+def linked(action, claim=None):
+    """Demande réservée au compte relié à Frigate."""
+    def run(account: Account, body: Dict):
+        with _login_lock:                      # deux comptes à la fois : un seul gagne
+            if not link_allowed(account):
+                raise UserError("Frigate est déjà relié à un autre compte.")
+            if claim:
+                claim(account, body)
+        return action(account, body)
+    return run
+
+
+# Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
+GET = {"/api/state": Account.state}
+POST = {
+    "/api/answer": lambda a, b: a.answer(str(b.get("group")), str(b.get("person") or ""), str(b.get("kind")),
+                                         b.get("name")),
+    "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
+    "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
+    "/api/frigate/link": linked(lambda a, b: a.nudge(), lambda a, b: a.link.switch(b.get("on") is True)),
+    "/api/frigate/answer": linked(lambda a, b: a.link.answer(
+        str(b.get("id")), str(b.get("guess") or ""), str(b.get("kind")), b.get("name"))),
+    "/api/frigate/undo": linked(lambda a, b: a.link.undo(int(b.get("id") or 0))),
+    "/api/frigate/back": linked(lambda a, b: a.link.put_back(str(b.get("key")))),
+}
+
+
 def worker() -> None:
     while True:
         _wake.wait(60)
@@ -873,8 +906,8 @@ class Handler(BaseHTTPRequestHandler):
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
-        if path == "/api/state":
-            return self.reply(200, account.state())
+        if path in GET:
+            return self.reply(200, GET[path](account))
         face = re.fullmatch(rf"/face/({UUID})", path)
         if face:
             with immich.connect() as db:
@@ -916,46 +949,19 @@ class Handler(BaseHTTPRequestHandler):
         account = self.account()
         if not account:
             return self.reply(401, {"error": "Connexion nécessaire."})
-        if self.path == "/api/answer":
-            return self.reply(200, account.answer(str(body.get("group")), str(body.get("person") or ""),
-                                                  str(body.get("kind")), body.get("name")))
-        if self.path == "/api/undo":
-            return self.reply(200, account.undo(int(body.get("id") or 0)))
-        if self.path.startswith("/api/frigate/"):
-            return self.reply(200, self.frigate(account, self.path.rsplit("/", 1)[1], body))
-        if self.path == "/api/auto":
-            with account.lock:
-                account.saved["auto"] = body.get("on") is True
-                account.save()
-            account.wake()
-            return self.reply(200, {})
-        self.reply(404, {"error": "Introuvable."})
-
-    @staticmethod
-    def frigate(account: Account, action: str, body: Dict) -> Dict:
-        with _login_lock:                      # deux comptes à la fois : un seul gagne
-            if not link_allowed(account):
-                raise UserError("Frigate est déjà relié à un autre compte.")
-            if action == "link":
-                account.link.switch(body.get("on") is True)
-        if action == "answer":
-            return account.link.answer(str(body.get("id")), str(body.get("guess") or ""), str(body.get("kind")),
-                                       body.get("name"))
-        if action == "undo":
-            return account.link.undo(int(body.get("id") or 0))
-        if action == "back":
-            account.link.put_back(str(body.get("key")))
-        elif action != "link":
-            raise UserError("Demande inconnue.")
-        _wake.set()
-        return {}
+        action = POST.get(self.path)
+        if not action:
+            return self.reply(404, {"error": "Introuvable."})
+        self.reply(200, action(account, body) or {})
 
 
 def selftest() -> None:
+    """Le reste, avec un Immich en mémoire : selftest.py."""
     global CONFIG_DIR
     import contextlib
     import tempfile
     from unittest import mock
+    from bobine import selftest as more
     learn.selftest()
     strays.selftest()
     frigate.selftest()
@@ -1020,6 +1026,7 @@ def selftest() -> None:
             except UserError:
                 assert not immich.rename.called and account.unmatched == []
         assert all(p.stat().st_mode & 0o77 == 0 for p in CONFIG_DIR.iterdir())
+    more.run()
     print("selftest OK")
 
 

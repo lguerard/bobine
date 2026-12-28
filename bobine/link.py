@@ -667,6 +667,7 @@ class Link:
             self.data["off"] = [o for o in self.data["off"] if o != k]
             self.again = True
             self.account.save()
+        self.account.nudge()
 
     # --- page -----------------------------------------------------------------------------------
 

@@ -1,0 +1,146 @@
+"""Auto-test de la page et des réponses, avec un Immich en mémoire (fake.py)."""
+
+import http.client
+import json
+import re
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Dict
+from unittest import mock
+
+from bobine import app
+from bobine.app import Account
+from bobine.fake import FakeImmich
+from bobine.link import UserError
+
+
+def run() -> None:
+    test_page()
+    test_account()
+
+
+def test_page() -> None:
+    """La page n'appelle que des routes qui existent, et ne cherche que des éléments qu'elle a."""
+    page = app.PAGE.read_text()
+    html, script = page.split("<script>")
+    called = set(re.findall(r'"(/api/[a-z/]+)"', script))
+    assert "/api/answer" in called and called - {"/api/login"} <= {*app.GET, *app.POST}
+    wanted, ids = set(re.findall(r'\$\("(\w+)"\)', script)), re.findall(r'\sid="(\w+)"', html)
+    assert "question" in wanted and wanted <= set(ids) and len(ids) == len(set(ids))
+    assert "{{version}}" in html
+
+
+def test_account() -> None:
+    """Répondre, annuler, déplacer, avec un Immich en mémoire ; puis par HTTP."""
+    box = FakeImmich()
+    user, stranger = box.user("lea@exemple.fr"), box.user("tom@exemple.fr")
+    lea, tom, zoe = box.look(), box.look(), box.look()
+    p_lea, p_tom = box.group(user, "Léa", lea, 12), box.group(user, "Tom", tom, 12)
+    g_lea, g_tom, g_zoe = box.group(user, "", lea, 3), box.group(user, "", tom, 2), box.group(user, "", zoe, 4)
+    lost = box.add(user, p_tom, lea, 3)                         # Léa, rangée chez Tom
+    foreign = box.inside(box.group(stranger, "Autre", box.look(), 2))[0]
+    before, config = dict(app._accounts), app.CONFIG_DIR
+    with tempfile.TemporaryDirectory() as tmp, box.patched(), mock.patch.object(app, "log"):
+        app.CONFIG_DIR = Path(tmp)
+        account = Account(user)
+        account.saved["key"] = user
+
+        def look() -> Dict:
+            account.work()
+            assert not account.error, account.error
+            return account.state()
+
+        def refused(action) -> str:
+            try:
+                action()
+            except UserError as exc:
+                return str(exc)
+            raise AssertionError("aurait dû être refusé")
+
+        state = look()
+        assert {(m.group, m.name) for m in account.matches} == {(g_lea, "Léa"), (g_tom, "Tom")}
+        assert account.unmatched == [g_zoe] and state["left"] == 2 and state["strays"]["left"] == 1
+        # Oui, puis annulé : le groupe revient, sous un autre identifiant.
+        done = account.answer(g_lea, p_lea, "yes")
+        assert len(box.inside(p_lea)) == 15 and g_lea not in box.people[user]
+        assert refused(lambda: account.answer(g_lea, p_lea, "yes"))
+        account.undo(done["undo"])
+        look()
+        g_lea = next(m.group for m in account.matches if m.name == "Léa")
+        assert len(box.inside(p_lea)) == 12 and len(box.inside(g_lea)) == 3 and account.lessons() == []
+        # Non : plus proposé, même après une nouvelle lecture.
+        assert refused(lambda: account.answer(g_tom, p_lea, "no"))        # la suggestion a changé
+        account.answer(g_tom, p_tom, "no")
+        look()
+        assert g_tom in account.unmatched and [m.name for m in account.matches] == ["Léa"]
+        # Quelqu'un d'autre : rangé chez Tom, et « non » pour Léa ; les deux s'annulent ensemble.
+        done = account.answer(g_lea, p_lea, "other", "tom")
+        assert len(box.inside(p_tom)) == 18 and [a.ok for a in account.lessons()] == [False, False]
+        account.undo(done["undo"])
+        assert len(box.inside(p_tom)) == 15 and [a.person for a in account.lessons()] == ["tom"]
+        # Mal rangés : déplacés, puis rendus.
+        look()
+        stray = account.strays[0]
+        assert set(stray.faces) == set(lost) and (stray.owner, stray.person) == (p_tom, p_lea)
+        done = account.answer(stray.faces[0], p_lea, "yes")
+        assert set(lost) <= set(box.inside(p_lea)) and account.strays == []
+        account.undo(done["undo"])
+        assert set(lost) <= set(box.inside(p_tom))
+        # Changé dans Immich entre-temps : refusé, rien de déplacé.
+        look()
+        box.faces[lost[0]][0] = p_lea
+        assert refused(lambda: account.answer(stray.faces[0], p_lea, "yes")) and lost[1] in box.inside(p_tom)
+        # Renommée pendant un arrêt : le « non » tient toujours.
+        box.people[user][p_tom] = box.people[user][p_tom]._replace(name="Thomas")
+        account = Account(user)
+        look()
+        assert g_tom in account.unmatched and account.saved["answers"][-1]["done"] == "move"
+        # Immich en panne : dit dans la page, réessayé bientôt, rien de perdu.
+        box.down = True
+        account.work()
+        assert account.error and account.state()["error"] and len(Account(user).saved["answers"]) > 3
+        box.down = False
+        look()
+        app._accounts.clear()
+        try:
+            test_http(user, box.inside(p_lea)[0], foreign, g_zoe)
+        finally:
+            app._accounts.clear()
+            app._accounts.update(before)
+            app.CONFIG_DIR = config
+
+
+def test_http(user: str, face: str, foreign: str, group: str) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cookie = ""
+
+    def ask(path: str, body=None, **headers) -> tuple:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        conn.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body),
+                     {"Content-Type": "application/json", "Cookie": cookie, **headers})
+        reply = conn.getresponse()
+        data = reply.read()
+        conn.close()
+        return reply.status, json.loads(data) if reply.getheader("Content-Type") == "application/json" else data, reply
+
+    try:
+        assert ask("/")[0] == 200 and ask("/health")[1] == {"version": app.VERSION}
+        assert ask("/api/state")[0] == 401 and ask(f"/face/{face}")[0] == 401 and ask("/api/undo", {"id": 1})[0] == 401
+        login_as = {"email": "lea@exemple.fr", "password": "ok"}
+        assert ask("/api/login", {**login_as, "password": "non"})[0] == 400
+        assert ask("/api/login", login_as, Origin="http://ailleurs")[0] == 403
+        assert ask("/api/login", login_as, **{"Content-Type": "text/plain"})[0] == 403
+        cookie = ask("/api/login", login_as)[2].getheader("Set-Cookie").split(";")[0]
+        app._accounts[user].work()
+        assert ask("/api/state")[1]["ready"] and ask("/api/rien", {})[0] == 404
+        status, data, _ = ask(f"/face/{face}")
+        assert status == 200 and data[:2] == b"\xff\xd8"
+        assert ask(f"/face/{foreign}")[0] == 404             # visage d'un autre compte
+        assert ask("/api/answer", {"group": group, "kind": "later"})[1]["undo"] is None
+        assert ask("/api/auto", {"on": False})[0] == 200 and not ask("/api/state")[1]["auto"]
+    finally:
+        server.shutdown()
+        server.server_close()
