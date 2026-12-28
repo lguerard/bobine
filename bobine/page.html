@@ -1146,6 +1146,8 @@ kbd {
 .fold-note { margin: 0 4px 10px; color: var(--soft); font-size: 13.5px; }
 .learn-line { display: block; color: var(--soft); font-size: 13px; line-height: 1.45; }
 .learn-line b { color: var(--ink); font-weight: 650; }
+#learn .row { flex-wrap: wrap; }
+#learn .row-body { flex: 1 1 190px; }
 #learn { max-height: 60vh; overflow-y: auto; }
 .fold[open] > summary::after { transform: rotate(90deg); }
 
@@ -1289,6 +1291,8 @@ dialog::backdrop {
 .lightbox-foot .row-date { margin: 0; }
 .immich-link { color: var(--soft); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; white-space: nowrap; }
 .immich-link:hover { color: var(--acc); text-decoration: underline; }
+
+.confirm-text { margin: 0 0 18px; color: var(--soft); font-size: 14.5px; }
 
 .shortcut-list {
   display: flex;
@@ -1580,6 +1584,17 @@ dialog::backdrop {
   </div>
 </dialog>
 
+<dialog id="confirmBox" aria-labelledby="confirmTitle">
+  <form method="dialog" class="modal-inner">
+    <div class="modal-head"><h3 id="confirmTitle"></h3></div>
+    <p id="confirmText" class="confirm-text"></p>
+    <div class="decision-row">
+      <button value="" class="b" autofocus>Annuler</button>
+      <button id="confirmYes" value="yes" class="b main"></button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="helpModal" aria-label="Raccourcis clavier">
   <div class="modal-inner">
     <div class="modal-head">
@@ -1682,6 +1697,16 @@ const faceSrc = (id) => (id && id[0] === "/") ? id : "/face/" + id;
 const formatTime = (at) => new Date(at * 1000).toLocaleString("fr-FR", {
   day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"
 });
+
+function confirmBox(title, text, yes) {
+  const box = $("confirmBox");
+  $("confirmTitle").textContent = title;
+  $("confirmText").textContent = text;
+  $("confirmYes").textContent = yes;
+  box.returnValue = "";
+  box.showModal();
+  return new Promise((done) => box.addEventListener("close", () => done(box.returnValue === "yes"), {once: true}));
+}
 
 const immichLink = (path) => data && data.immich ? data.immich + path : "";
 
@@ -2324,7 +2349,19 @@ async function loadLearning() {
     el("div", {className: "row"}, portrait(p),
       el("div", {className: "row-body"}, el("div", {className: "row-title", textContent: p.name}),
         learnLine("Sans nom", p.groups, all.groups, "% de ressemblance"),
-        learnLine("Mal rangés", p.strays, all.strays, "% d'écart entre les deux personnes")))));
+        learnLine("Mal rangés", p.strays, all.strays, "% d'écart entre les deux personnes")),
+      ...["groups", "strays"].filter((k) => p[k].state === "held").map((k) => {
+        const btn = el("button", {type: "button", className: "b sm", textContent: "Oublier la retenue"});
+        btn.title = k === "groups" ? "Pour les groupes sans nom" : "Pour les visages mal rangés";
+        btn.addEventListener("click", () => forgive(p.name, k === "strays"));
+        return btn;
+      }))));
+}
+
+async function forgive(name, moved) {
+  if (await confirmBox("Oublier la retenue de " + name + " ?",
+    "À faire seulement si la personne confondue avec " + name + " a maintenant un nom dans Immich : sinon Bobine refera la même erreur. "
+    + "Il faudra 3 nouveaux « Oui » avant l'automatique. Les groupes déjà refusés le restent.", "Oublier")) act("/api/forgive", {name, moved});
 }
 
 const ready = new Set();   // images déjà demandées d'avance
@@ -2403,7 +2440,7 @@ $("login").querySelector("form").addEventListener("submit", async (e) => {
 document.addEventListener("keydown", (e) => {
   if ($("app").hidden || busy) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if ($("lightbox").open || $("helpModal").open) return;
+  if (document.querySelector("dialog[open]")) return;
   const tag = (e.target && e.target.tagName) || "";
   if ((tag === "INPUT" && e.target.type !== "checkbox") || tag === "TEXTAREA" || tag === "SELECT") return;
   const k = e.key.toLowerCase();
@@ -2453,7 +2490,7 @@ function endDrag() {
 $("question").addEventListener("touchstart", (e) => {
   endDrag();
   const {clientX: x, clientY: y} = e.touches[0], card = $("question").querySelector(".question-card");
-  if (e.touches.length > 1 || busy || !card || $("lightbox").open || $("helpModal").open
+  if (e.touches.length > 1 || busy || !card || document.querySelector("dialog[open]")
     || x < EDGE || x > innerWidth - EDGE || e.target.closest(".add-form")) return;
   drag = {x, y, card, moving: false, btn: null};
 }, {passive: true});

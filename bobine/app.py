@@ -110,7 +110,10 @@ class Account:
     # --- ce qui a été appris ---------------------------------------------------------
 
     def lessons(self, moved: bool = False) -> List[Answer]:
-        """Réponses qui comptent, pour les groupes sans nom ou (``moved``) pour
+        return [lesson for _, lesson in self.taught(moved)]
+
+    def taught(self, moved: bool) -> List[tuple]:
+        """(réponse, ce qu'elle apprend) : celles qui comptent, pour les groupes sans nom ou (``moved``) pour
         les visages mal rangés : les « oui » et « non » à une suggestion, et
         les fusions automatiques défaites. Une fusion automatique que personne
         n'a contestée n'est pas une preuve."""
@@ -124,7 +127,7 @@ class Account:
                 continue
             ok = a["ok"] and not a["undone"]
             distance = a["distance"] if ok else min(a["distance"], self.close_noes.get(a["id"], 9))
-            out.append(Answer(distance, a["name"].casefold(), ok))
+            out.append((a, Answer(distance, a["name"].casefold(), ok, a.get("forgiven", False))))
         return out
 
     def rejected(self) -> Dict[str, set]:
@@ -438,6 +441,21 @@ class Account:
             if isinstance(last, int):
                 self.saved["seen"] = max(self.saved["seen"], min(last, self.saved["next"] - 1))
                 self.save()
+
+    def forgive(self, name: str, moved: bool) -> Dict:
+        """Oublier la retenue d'une personne, après avoir nommé son sosie. Ses
+        réponses ne fixent plus SA limite : il en faut PERSON_YES nouvelles.
+        Elles restent des refus, et comptent toujours pour l'arrêt général."""
+        with self.lock:
+            own = [a for a, lesson in self.taught(moved) if lesson.person == name.casefold() and not lesson.forgiven]
+            if not any(a["undone"] or not a["ok"] for a in own):
+                raise UserError(f"{name} n'est pas retenue.")
+            for a in own:
+                a["forgiven"] = True
+            self.save()
+            self.wake()
+            log(f"retenue remise à zéro ({len(own)} réponses)")
+            return {"said": f"C'est oublié : encore {learn.PERSON_YES} « Oui » avant l'automatique.", "undo": None}
 
     def ignored(self) -> List[str]:
         """Groupes ignorés qui existent encore, sans nom, les derniers d'abord."""
@@ -902,6 +920,7 @@ POST = {
     "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
     "/api/seen": lambda a, b: a.set_seen(b.get("last")),
     "/api/restore": lambda a, b: a.restore(str(b.get("group"))),
+    "/api/forgive": lambda a, b: a.forgive(str(b.get("name") or ""), b.get("moved") is True),
     "/api/refresh": lambda a, b: a.look_again(),
     "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
     "/api/frigate/link": linked(lambda a, b: a.nudge(), lambda a, b: a.link.switch(b.get("on") is True)),

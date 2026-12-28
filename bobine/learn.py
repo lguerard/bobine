@@ -34,6 +34,7 @@ class Answer(NamedTuple):
     distance: float
     person: str        # nom, en minuscules
     ok: bool
+    forgiven: bool = False   # d'avant une remise à zéro de la retenue de cette personne
 
 
 class Match(NamedTuple):
@@ -90,14 +91,14 @@ def standing(answers: Sequence[Answer], name: str, top: Optional[float]) -> Tupl
     """Où en est une personne : (état, sa limite, « oui » encore nécessaires)."""
     own = person_limit(answers, name, AUTO_MAX if top is None else top)
     if own is None:
-        return "few", None, PERSON_YES - sum(a.ok for a in answers if a.person == name.casefold())
+        return "few", None, PERSON_YES - sum(a.ok and not a.forgiven for a in answers if a.person == name.casefold())
     if top is None:
         return "waiting", None, 0
     return ("held" if own < top else "auto"), own, 0
 
 
 def person_limit(answers: Sequence[Answer], name: str, top: float) -> Optional[float]:
-    own = [a for a in answers if a.person == name.casefold()]
+    own = [a for a in answers if a.person == name.casefold() and not a.forgiven]
     if sum(a.ok for a in own) < PERSON_YES:
         return None
     return min([top] + [a.distance - OWN_NO for a in own if not a.ok])
@@ -164,6 +165,10 @@ def selftest() -> None:
     assert standing(yes, "Léa", .29) == ("auto", .29, 0) and standing(yes[:1], "Léa", None) == ("few", None, 2)
     assert standing(yes[:5], "Léa", None)[0] == "waiting" and standing(yes, "Tom", .29) == ("few", None, 3)
     assert standing(yes + twice[:1], "Léa", .29)[0] == "held"
+    old = [a._replace(forgiven=True) for a in yes + twice]          # remise à zéro : la personne repart de rien...
+    assert person_limit(old, "Léa", .29) is None and standing(old, "Léa", .29) == ("few", None, 3)
+    assert person_limit(old + yes[:2], "Léa", .29) is None and person_limit(old + yes[:3], "Léa", .29) == .29
+    assert proven(old) == proven(yes + twice) and paused(old)       # ... mais l'arrêt général tient
     g = "00000001-0000-4000-8000-000000000000"
     m = Match(g, "p", "Léa", .25, .5, False)
     assert automatic(m, yes, .29) and not automatic(m, yes, None) and not automatic(m, [], .29)

@@ -13,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from bobine import app, immich
+from bobine import app, immich, learn
 from bobine.app import Account
 from bobine.fake import FakeImmich
 from bobine.link import UserError
@@ -133,6 +133,25 @@ def test_account() -> None:
         mine = next(p for p in said["people"] if p["name"] == "Léa")
         assert mine["groups"] == {"state": "held", "need": 0, "alike": 63, "rivals": [("Tom", 1)]}
         assert mine["strays"]["state"] == "few" and not said["groups"]["paused"]
+        # Retenue remise à zéro : trois nouveaux « Oui », et aucun refus oublié.
+        account.saved["answers"][0]["group"] = g_lea
+        auto = {**account.saved["answers"][5], "id": -99, "auto": True}            # pas encore contestée
+        account.saved["answers"].append(auto)
+        easy = twin._replace(group=twin.group[:7] + "1" + twin.group[8:], distance=.1, runner_up=.9, together=False)
+        count = lambda: learn.limit(account.lessons())
+        whole, denied = count(), account.rejected()
+        assert learn.automatic(easy, account.lessons(), whole[0]) and denied == {g_lea: {"léa"}}
+        assert refused(lambda: account.forgive("Léa", True)) and refused(lambda: account.forgive("Tom", False))
+        account.forgive("léa", False)
+        assert account.rejected() == denied and count() == whole and "forgiven" not in auto
+        for new in range(4):
+            assert learn.automatic(easy, account.lessons(), whole[0]) == (new >= 3)
+            account.note("y", p_lea, "Léa", .5, True, done="merge")
+        assert refused(lambda: account.forgive("Léa", False))                       # plus rien à oublier
+        auto["undone"] = True                                # contestée après coup : retient de nouveau
+        assert learn.person_limit(account.lessons(), "Léa", .5) == .47
+        account.conclude(np.full((3, 2), .3), [p_lea, p_tom], [g_lea, g_tom, g_zoe])
+        assert next(m.name for m in account.matches if m.group == g_lea) == "Tom"   # toujours refusé pour Léa
         account.matches, account.saved["answers"] = spare, []
         # Oui, puis annulé : le groupe revient, sous un autre identifiant.
         done = account.answer(g_lea, p_lea, "yes")
