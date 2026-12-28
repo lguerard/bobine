@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -74,6 +75,7 @@ class Account:
         self.lock = threading.RLock()
         self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
                             "sure": None,      # visage confirmé -> nom, en minuscules
+                            "names": None,     # personne -> son nom à la dernière lecture
                             "frigate": None}   # voir link.py
         if self.path.exists():
             self.saved.update(json.loads(self.path.read_text()))
@@ -124,12 +126,54 @@ class Account:
     def rejected(self) -> Dict[str, set]:
         out: Dict[str, set] = {}
         for a in self.saved["answers"]:
+            twins = [self.people[p].name for p in a.get("twins", ()) if p in self.people]
             if a.get("from"):
                 if a["done"] == "out" and not a["undone"]:       # sorti de chez cette personne
-                    out.setdefault(a["person"], set()).add(a["from_name"].casefold())
+                    out.setdefault(a["person"], set()).update(n.casefold() for n in [a["from_name"], *twins] if n)
             elif a["undone"] == a["ok"] and a["name"] and (a["auto"] or not a["undone"]):
-                out.setdefault(a["group"], set()).add(a["name"].casefold())
+                out.setdefault(a["group"], set()).update(n.casefold() for n in [a["name"], *twins] if n)
         return out
+
+    def follow(self, people: Dict[str, immich.Person], groups: Dict[str, List[immich.Face]]) -> None:
+        """Personnes renommées ou réunies dans Immich, même pendant un arrêt :
+        les réponses et les visages confirmés suivent l'identifiant, pas le nom."""
+        answers, old = self.saved["answers"], self.saved["names"]
+        if old is None:                        # réponses d'avant : le nom noté avec chacune
+            old = {a[p]: a[n] for a in answers for p, n in (("person", "name"), ("from", "from_name")) if a.get(n)}
+        home, into = {f.id: g for g, fs in groups.items() for f in fs}, {}
+        for p in set(old) - set(people):       # réunie avec une autre : là où sont ses visages
+            faces = [f.id for f in self.groups.get(p, ())] \
+                or [f for a in answers if a["person"] == p and a["ok"] and not a["undone"] for f in a["faces"]] \
+                or [f for f, name in (self.saved["sure"] or {}).items() if name == old[p].casefold()]
+            votes = Counter(home[f] for f in faces if f in home and people[home[f]].name)
+            if votes and 2 * max(votes.values()) > len(faces):
+                into[p] = max(votes, key=votes.get)
+        same: Dict[str, set] = {}
+        for p, name in old.items():
+            same.setdefault(name.casefold(), set()).add(into.get(p, p))
+        for a in answers:
+            for who, label in (("person", "name"), ("from", "from_name")):
+                p = into.get(a.get(who), a.get(who))
+                if not a.get(label) or p not in people:
+                    continue
+                a[who], name = p, people[p].name
+                if not name:
+                    continue
+                # Deux personnes du même nom, puis plus : la réponse valait pour les deux.
+                twins = {t for t in same.get(a[label].casefold(), ()) if t in people
+                         and people[t].name.casefold() != name.casefold()}
+                if twins:
+                    a["twins"] = sorted(twins | set(a.get("twins", ())))
+                a[label] = name
+        for p, name in old.items():
+            now = people.get(into.get(p, p))
+            if now and now.name:
+                self.follow_name(groups.get(now.id, []), name, now.name)
+                self.link.follow_name(name, now.name, people, p in into)
+        names = {**{p: n for p, n in old.items() if p in people}, **{p: x.name for p, x in people.items() if x.name}}
+        if names != self.saved["names"]:
+            self.saved["names"] = names
+            self.save()
 
     # --- comparaison ---------------------------------------------------------------------
 
@@ -148,9 +192,7 @@ class Account:
         named = [g for g in sample if people[g].name and any(f.id in vectors for f in sample[g])]
         nameless = [g for g in sample if not people[g].name and any(f.id in vectors for f in sample[g])]
         with self.lock:
-            for p, person in people.items():   # renommée dans Immich
-                if p in self.people and person.name:
-                    self.follow_name(groups.get(p, []), self.people[p].name, person.name)
+            self.follow(people, groups)
             if self.saved["sure"] is None:     # réponses d'avant la 0.2
                 self.saved["sure"] = {}
                 for a in self.saved["answers"]:
@@ -474,6 +516,12 @@ class Account:
             # Distance non notée : ce n'était pas une suggestion à confirmer.
             entry, said = self.merge(group, target.id, target.name, None), f"Rangé avec {target.name}."
         else:
+            with immich.connect() as db:
+                now = immich.people(db, self.user).get(group)
+            if not now or now.name:
+                self.forget(group)
+                self.wake()
+                raise UserError("Ce groupe a changé dans Immich entre-temps. Voici la suite.")
             immich.rename(self.saved["key"], group, name)
             entry, said = self.note(group, group, name, None, True, done="rename"), f"{name} : nouvelle personne."
             self.forget(group)
@@ -503,6 +551,10 @@ class Account:
                     if a["group"] == old:
                         a["group"] = new
             elif entry["done"] == "rename":
+                with immich.connect() as db:
+                    now = immich.people(db, self.user).get(entry["group"])
+                if not now or now.name != entry["name"]:
+                    raise UserError("Cette personne a changé dans Immich entre-temps.")
                 immich.rename(self.saved["key"], entry["group"], "")
             elif entry["done"] == "ignore":
                 self.saved["ignored"] = [g for g in self.saved["ignored"] if g != entry["group"]]
@@ -894,7 +946,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def selftest() -> None:
     global CONFIG_DIR
+    import contextlib
     import tempfile
+    from unittest import mock
     learn.selftest()
     strays.selftest()
     frigate.selftest()
@@ -923,6 +977,35 @@ def selftest() -> None:
         assert account.lessons() == [Answer(.25, "léa", False), Answer(.5, "léa", False)]
         assert account.rejected() == {"g2": {"léa"}, "g3": {"léa"}}
         assert Account(user).saved["next"] == 7
+        # Renommée pendant un arrêt : les « non » restent, y compris pour son homonyme d'alors.
+        P, F = immich.Person, immich.Face
+        account = Account(user)
+        account.saved.update(answers=[], sure={"f": "léa", "z": "léa"}, names=None)
+        account.link.data.update(off=["léa"], no={"e": ["léa"]})
+        account.note("g", "p", "Léa", .4, False)
+        account.note("h", "q", "Léa", .4, True, done="merge", faces=["z"])
+        account.note("o", "o", "", None, True, done="out", faces=["o"], **{"from": "p", "from_name": "Léa"})
+        account.people = {"p": P("p", "Léa M", False), "q": P("q", "Léa", False), "g": P("g", "", False)}
+        account.follow(account.people, {"p": [F("f", "p", "a")], "q": [F("z", "q", "b")]})
+        assert account.rejected() == {"g": {"léa m", "léa"}, "o": {"léa m", "léa"}}
+        assert account.lessons() == [Answer(.4, "léa m", False), Answer(.4, "léa", True)]
+        assert account.saved["sure"] == {"f": "léa m", "z": "léa"} == Account(user).saved["sure"]
+        assert account.link.data["off"] == ["léa", "léa m"] and account.link.data["no"] == {"e": ["léa", "léa m"]}
+        # Réunie avec une autre : ses réponses passent à celle qui a reçu ses visages.
+        account.people = {"p": P("p", "Léa M", False)}
+        account.follow(account.people, {"p": [F("f", "p", "a"), F("z", "p", "b")]})
+        assert [(a["person"], a["name"]) for a in account.saved["answers"][:2]] == [("p", "Léa M")] * 2
+        assert account.saved["sure"] == {"f": "léa m", "z": "léa m"} and account.saved["names"] == {"p": "Léa M"}
+        assert account.link.data["off"] == ["léa m"]
+        # Un groupe nommé dans Immich entre-temps n'est pas renommé.
+        account.groups, account.unmatched = {"g": [F("g1", "g", "c")]}, ["g"]
+        with mock.patch.multiple(immich, connect=contextlib.nullcontext, rename=mock.Mock(),
+                                 people=lambda db, user: {"g": P("g", "Zoé", False)}):
+            try:
+                account.answer("g", "", "other", "Tom")
+                raise AssertionError
+            except UserError:
+                assert not immich.rename.called and account.unmatched == []
         assert all(p.stat().st_mode & 0o77 == 0 for p in CONFIG_DIR.iterdir())
     print("selftest OK")
 

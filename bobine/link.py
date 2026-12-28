@@ -140,6 +140,22 @@ class Link:
                 out.setdefault(key(p.name), []).append(p)
         return out
 
+    def follow_name(self, old: str, new: str, people: Dict[str, immich.Person], merged=False) -> None:
+        """Personne renommée dans Immich, ou réunie avec ``new`` (``merged``)."""
+        a, b, data = key(old), key(new), self.data
+        if a == b or not b:
+            return
+        kept = a in {key(p.name) for p in people.values()}       # une autre porte encore ce nom
+        for names in [data["off"], *data["no"].values()]:
+            if a in names:
+                if b not in names and not (merged and names is data["off"]):
+                    names.append(b)
+                if not kept:
+                    names.remove(a)
+        for e in data["taught"]:
+            if e.get("person") == a and not kept:
+                e["person"] = b
+
     def folder(self, k: str) -> str:
         """Dossier de Frigate pour cette clé ; "" : pas encore."""
         same = [f for f in self.library if f != TRAIN and key(f) == k]
