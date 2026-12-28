@@ -1143,6 +1143,10 @@ kbd {
 .row-note { margin: 0; padding: 14px 0; color: var(--soft); font-size: 14px; }
 .fold > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 4px 6px; font-size: 16px; font-weight: 720; letter-spacing: -0.015em; cursor: pointer; }
 .fold > summary::after { content: "›"; margin-left: auto; color: var(--muted); font-size: 22px; transition: transform 0.15s ease; }
+.fold-note { margin: 0 4px 10px; color: var(--soft); font-size: 13.5px; }
+.learn-line { display: block; color: var(--soft); font-size: 13px; line-height: 1.45; }
+.learn-line b { color: var(--ink); font-weight: 650; }
+#learn { max-height: 60vh; overflow-y: auto; }
 .fold[open] > summary::after { transform: rotate(90deg); }
 
 /* Footer */
@@ -1526,6 +1530,12 @@ dialog::backdrop {
           </div>
           <div id="recent" class="card card-subtle list-card"></div>
         </section>
+
+        <details id="learnBox" class="history-section fold">
+          <summary>Apprentissage par personne</summary>
+          <p id="learnNote" class="fold-note"></p>
+          <div id="learn" class="card card-subtle list-card"></div>
+        </details>
 
         <details id="ignoredBox" class="history-section fold" hidden>
           <summary>Groupes ignorés <span id="ignoredCount" class="count-pill"></span></summary>
@@ -2294,6 +2304,29 @@ function draw() {
   $("recent").replaceChildren(...recent.map((a) => historyRow(a, "Annuler")));
 }
 
+function learnLine(label, p, all, unit) {
+  const text = {
+    few: "encore " + plural(p.need, "« Oui »", "« Oui »") + " avant l'automatique",
+    waiting: all.paused ? "en pause, comme tout le monde" : "prête, il manque des « Oui » ailleurs",
+    auto: "automatique dès " + p.alike + " " + unit,
+    held: "retenue par un « Non » : automatique dès " + p.alike + " " + unit
+  }[p.state];
+  const rivals = p.rivals.map(([name, n]) => " · " + plural(n, "cas te revient", "cas te reviennent") + ", trop proche de " + name);
+  return el("span", {className: "learn-line"}, el("b", {textContent: label + " : "}), text + rivals.join(""));
+}
+
+async function loadLearning() {
+  if (!$("learnBox").open) return;
+  const all = await call("/api/learning"), rank = (p) => Math.min(...[p.groups, p.strays].map((k) => k.state === "held" ? 0 : k.rivals.length ? 1 : k.state === "auto" ? 2 : 3));
+  $("learnNote").textContent = !data.auto ? "Le rangement automatique est coupé : tout t'est demandé."
+    : "Plus le pourcentage est haut, plus Bobine est exigeante avant de ranger sans demander.";
+  $("learn").replaceChildren(...all.people.sort((a, b) => rank(a) - rank(b)).map((p) =>
+    el("div", {className: "row"}, portrait(p),
+      el("div", {className: "row-body"}, el("div", {className: "row-title", textContent: p.name}),
+        learnLine("Sans nom", p.groups, all.groups, "% de ressemblance"),
+        learnLine("Mal rangés", p.strays, all.strays, "% d'écart entre les deux personnes")))));
+}
+
 const ready = new Set();   // images déjà demandées d'avance
 
 // Une à la fois, après celles de la carte : passer à la suivante est alors immédiat.
@@ -2328,6 +2361,7 @@ async function load() {
   $("login").hidden = true;
   $("app").hidden = false;
   draw();
+  loadLearning().catch(() => {});              // un panneau, pas l'essentiel
   if (data.working) again(2500);
   else if (data.frigate && data.frigate.working) again(5000);
   else if (data.error) again(30000);
@@ -2337,6 +2371,7 @@ $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
 $("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
 $("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
 $("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("learnBox").addEventListener("toggle", () => loadLearning().catch(fail));
 $("who").addEventListener("change", () => setWho($("who").value));
 $("seenBtn").addEventListener("click", () => act("/api/seen", {last: data.autos[0].id}));
 $("autoMoreBtn").addEventListener("click", () => { autoExpanded = !autoExpanded; draw(); });

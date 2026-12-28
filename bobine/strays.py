@@ -35,6 +35,7 @@ class Stray(NamedTuple):
     runner_up: float             # à la suivante
     together: bool = False       # celle proposée est déjà sur une de ces photos
     others: Tuple[str, ...] = () # autres personnes possibles, au plus deux
+    rival: str = ""              # nom de celle de runner_up
 
     @property
     def distance(self) -> float:

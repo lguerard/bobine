@@ -119,6 +119,21 @@ def test_account() -> None:
         account.saved["later"][g_lea] = time.time() + 60
         assert (account.state("Léa")["question"], account.state("Léa")["left"]) == (None, 1)
         account.saved["later"].clear()
+        # Où en est chaque personne.
+        said = {p["name"]: p for p in account.learning()["people"]}
+        assert said["Léa"]["groups"] == {"state": "few", "need": 3, "alike": None, "rivals": []}
+        twin, spare = next(m for m in account.matches if m.group == g_lea), account.matches
+        assert twin.rival == "Tom"
+        account.matches = [twin._replace(runner_up=twin.distance + .05), twin._replace(runner_up=twin.distance + .1)]
+        account.saved["answers"] = [{"id": -i, "distance": .5, "ok": i > 1, "undone": False, "auto": False, "name": "Léa",
+                                     "person": p_lea, "group": "x", "faces": [], "done": "", "also": None}
+                                    for i in range(1, 26)]
+        account.saved["answers"][0]["distance"] = .4
+        said = account.learning()
+        mine = next(p for p in said["people"] if p["name"] == "Léa")
+        assert mine["groups"] == {"state": "held", "need": 0, "alike": 63, "rivals": [("Tom", 1)]}
+        assert mine["strays"]["state"] == "few" and not said["groups"]["paused"]
+        account.matches, account.saved["answers"] = spare, []
         # Oui, puis annulé : le groupe revient, sous un autre identifiant.
         done = account.answer(g_lea, p_lea, "yes")
         assert len(box.inside(p_lea)) == 15 and g_lea not in box.people[user]
@@ -233,6 +248,7 @@ def test_http(user: str, face: str, foreign: str, group: str) -> None:
         cookie = ask("/api/login", login_as)[2].getheader("Set-Cookie").split(";")[0]
         app._accounts[user].work()
         assert ask("/api/state?person=l%C3%A9a")[1]["person"] == "Léa"
+        assert {p["name"] for p in ask("/api/learning")[1]["people"]} == {"Léa", "Thomas"}
         assert ask("/api/state?person=%3Cb%3E&x")[1]["person"] == ""
         assert ask("/api/state")[1]["ready"] and ask("/api/rien", {})[0] == 404
         status, data, _ = ask(f"/face/{face}")

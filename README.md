@@ -24,7 +24,8 @@ dans Immich.
   raccourcis ; sur un téléphone, glisse la carte à droite ou à gauche.
 - **Elle apprend.** Après 20 « Oui », elle range seule les groupes plus
   ressemblants que ceux déjà confirmés ; la limite avance avec les réponses.
-  Un « Non » la retient pour la personne concernée, des confusions chez
+  Un « Non » la retient pour la personne concernée (« Apprentissage par
+  personne » montre où en est chacune), des confusions chez
   plusieurs personnes l'arrêtent pour tout le monde. Un interrupteur coupe
   le rangement automatique. Les visages mal rangés ont leur propre compteur.
 - **Jamais seule** quand deux personnes nommées sont trop proches (frères,

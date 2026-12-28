@@ -269,7 +269,8 @@ class Account:
                 if 2 * shared > len(parts[i]):  # déjà sur ces photos, à sa place
                     continue
                 if not best and not others and table[i, k] <= own - strays.GAIN:
-                    best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0)
+                    best = (k, float(table[i, ranks[n + 1]]) if n + 1 < len(ranks) else 2.0, shared > 0,
+                            people[biggest[ranks[n + 1]]].name if n + 1 < len(ranks) else "")
                 else:
                     others.append(biggest[k])
             for p in {f.group for f in parts[i]}:   # deux personnes du même nom : une question chacune
@@ -277,7 +278,7 @@ class Account:
                 target = biggest[best[0]] if best else ""
                 found.append(Stray(ids, p, target, people[target].name if best else "", own,
                                    float(table[i, best[0]]) if best else 2.0, best[1] if best else 2.0,
-                                   bool(best and best[2]), tuple(others)))
+                                   bool(best and best[2]), tuple(others), best[3] if best else ""))
         return found, fine
 
     @staticmethod
@@ -326,8 +327,10 @@ class Account:
                 if best:
                     others[names[k]] = named[k]
                     continue
-                other = min((float(table[i, j]) for j in range(len(named)) if names[j] != names[k]), default=2.0)
-                best = Match(group, named[k], self.people[named[k]].name, distance, other, shared > 0)
+                other, j = min(((float(table[i, j]), j) for j in range(len(named)) if names[j] != names[k]),
+                               default=(2.0, None))
+                best = Match(group, named[k], self.people[named[k]].name, distance, other, shared > 0,
+                             rival="" if j is None else self.people[named[j]].name)
             if best:
                 self.matches.append(best._replace(others=tuple(others.values())))
             else:
@@ -697,6 +700,31 @@ class Account:
         return [{"name": n, "face": faces.get(n, ""), "frigate": False} for n in sorted(sizes, key=lambda n: -sizes[n])] \
             + [{"name": n, "face": "", "frigate": True} for n in sorted(self.frigate_only.values())]
 
+    def learning(self) -> Dict:
+        """Ce qui est appris de chaque personne, pour les groupes sans nom et
+        pour les visages mal rangés : deux apprentissages séparés."""
+        with self.lock:
+            later, out = {g for g, t in self.saved["later"].items() if t > time.time()}, {}
+            for kind, moved, cap, todo in (
+                    ("groups", False, learn.AUTO_MAX, [m for m in self.matches if m.group not in later]),
+                    ("strays", True, 1 - strays.AUTO_GAIN, [s for s in self.strays
+                                                            if s.person and not later & set(s.faces)])):
+                lessons = self.lessons(moved)
+                top, need = learn.limit(lessons, cap)
+                out[kind] = {"need": need, "paused": learn.paused(lessons), "people": {}}
+                for name in {n["name"].casefold() for n in self.known() if not n["frigate"]}:
+                    state, own, few = learn.standing(lessons, name, top)
+                    near = [m.near if moved else m.distance for m in todo if m.name.casefold() == name]
+                    rivals = Counter(m.rival for m, d in zip([m for m in todo if m.name.casefold() == name], near)
+                                     if m.runner_up - d < learn.RUNNER_UP)
+                    out[kind]["people"][name] = {"state": state, "need": few,
+                                                 "alike": None if own is None else round(100 * (1 - own)),
+                                                 "rivals": rivals.most_common(3)}
+            return {"people": [{"name": n["name"], "face": n["face"],
+                                **{kind: out[kind]["people"][n["name"].casefold()] for kind in out}}
+                               for n in self.known() if not n["frigate"]],
+                    **{kind: {k: out[kind][k] for k in ("need", "paused")} for kind in out}}
+
     def about(self, who: str, *names: str) -> bool:
         return not who or who in {n.casefold() for n in names}
 
@@ -862,7 +890,7 @@ def linked(action, claim=None):
 
 
 # Ce que la page peut demander, une fois connectée : (compte, demande) -> réponse.
-GET = {"/api/state": lambda a, q: a.state(q.get("person", ""))}
+GET = {"/api/state": lambda a, q: a.state(q.get("person", "")), "/api/learning": lambda a, q: a.learning()}
 GET_FACE = {                                   # suivi d'un visage du compte : (clé, visage, photo) -> réponse
     "/face/": immich.face_image,
     "/photo/": lambda key, face, asset: immich.preview(key, asset),

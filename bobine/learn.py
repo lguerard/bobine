@@ -44,6 +44,7 @@ class Match(NamedTuple):
     runner_up: float   # distance de la meilleure personne d'un AUTRE nom
     together: bool     # vus ensemble sur une même photo
     others: Tuple[str, ...] = ()   # autres personnes possibles, au plus deux
+    rival: str = ""    # nom de celle de runner_up
 
 
 def distances(faces: np.ndarray, person: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -78,6 +79,21 @@ def limit(answers: Sequence[Answer], cap: float = AUTO_MAX) -> Tuple[Optional[fl
     if len(yes) < NEED:
         return None, NEED - len(yes)
     return min(yes[-1 - BEYOND], cap), 0
+
+
+def paused(answers: Sequence[Answer]) -> bool:
+    """Assez de « oui », mais des confusions chez plusieurs personnes arrêtent tout."""
+    return limit(answers)[0] is None and sum(a.ok for a in answers) >= NEED
+
+
+def standing(answers: Sequence[Answer], name: str, top: Optional[float]) -> Tuple[str, Optional[float], int]:
+    """Où en est une personne : (état, sa limite, « oui » encore nécessaires)."""
+    own = person_limit(answers, name, AUTO_MAX if top is None else top)
+    if own is None:
+        return "few", None, PERSON_YES - sum(a.ok for a in answers if a.person == name.casefold())
+    if top is None:
+        return "waiting", None, 0
+    return ("held" if own < top else "auto"), own, 0
 
 
 def person_limit(answers: Sequence[Answer], name: str, top: float) -> Optional[float]:
@@ -144,6 +160,10 @@ def selftest() -> None:
     assert limit(many + [A(.27, False)])[0] > .28             # erreur isolée tolérée
     assert person_limit(yes, "Léa", .29) == .29 and person_limit(yes, "Tom", .29) is None
     assert abs(person_limit(yes + [A(.3, False)], "Léa", .29) - .27) < 1e-9
+    assert paused(yes + twice) and not paused(yes) and not paused(yes[:5] + twice)
+    assert standing(yes, "Léa", .29) == ("auto", .29, 0) and standing(yes[:1], "Léa", None) == ("few", None, 2)
+    assert standing(yes[:5], "Léa", None)[0] == "waiting" and standing(yes, "Tom", .29) == ("few", None, 3)
+    assert standing(yes + twice[:1], "Léa", .29)[0] == "held"
     g = "00000001-0000-4000-8000-000000000000"
     m = Match(g, "p", "Léa", .25, .5, False)
     assert automatic(m, yes, .29) and not automatic(m, yes, None) and not automatic(m, [], .29)
