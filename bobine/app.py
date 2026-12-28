@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import psycopg
 
-from bobine import doubles, frigate, immich, learn, link, strays
+from bobine import doubles, frigate, immich, learn, link, notify, strays
 from bobine.immich import ImmichError
 from bobine.learn import Answer, Match
 from bobine.link import Link, UserError
@@ -788,7 +788,7 @@ class Account:
                           "own": self.closest(s.faces, s.owner), "others": self.choices(s.faces, s.others)}
         named = asked[:len(asked) - len(lost)]
         after = learn.coming(named, lessons, 1 - strays.AUTO_GAIN, self.saved["auto"] and strays.automatic)
-        return {"left": len(every), "asked": len(asked), "faces": sum(len(s.faces) for s in todo), "need": need,
+        return {"left": len(every), "asked": len(asked), "paused": learn.paused(lessons), "faces": sum(len(s.faces) for s in todo), "need": need,
                 "question": show(asked[0]) if asked else None,
                 "prefetch": self.images(map(show, after or lost[not named:][:1]))}
 
@@ -833,7 +833,7 @@ class Account:
             stray_autos = [a for a in auto if a.get("from")]
             return {"ready": self.ready, "working": self.working or self.dirty, "error": self.error,
                     "immich": immich.PUBLIC_URL,
-                    "auto": self.saved["auto"], "need": need, "of": learn.NEED,
+                    "auto": self.saved["auto"], "paused": learn.paused(lessons), "need": need, "of": learn.NEED,
                     "person": person, "left": len(left), "nameless": len(nameless), "asked": len(asked),
                     "question": question,
                     "prefetch": self.images(self.group_question(*x) for x in after),
@@ -967,7 +967,20 @@ POST = {
 }
 
 
+def tell(watch: notify.Watch) -> None:
+    """Ce qui mérite une notification, tous comptes réunis."""
+    accounts = [a for a in list(_accounts.values()) if a.saved["key"]]
+    linked = [a for a in accounts if a.link.on]
+    # Pas encore vérifié (démarrage, reprise demandée) : on ne sait pas, donc pas « rétabli ».
+    stuck = any(a.error for a in accounts) or (False if all(a.checked and not a.dirty for a in accounts) else None)
+    lost = any(a.link.error for a in linked) or (
+        False if linked and all(a.link.looked and not a.link.again for a in linked) else None)
+    watch.look({"immich": stuck, "frigate": None if stuck else lost},
+               [t for a in linked for t in a.link.waiting()])
+
+
 def worker() -> None:
+    watch = notify.Watch(CONFIG_DIR / "notify.json", write_private, log)
     while True:
         _wake.wait(60)
         _wake.clear()
@@ -976,12 +989,19 @@ def worker() -> None:
             if account.due():
                 account.work()
                 account.link.again = True
+            if account.link.error and time.time() - account.link.looked > RETRY:
+                account.link.again = True
             if account.link.on and account.link.again and account.ready and not account.error:
                 try:
                     account.link.work()
                 except Exception as exc:       # ne doit pas arrêter le rangement d'Immich
                     account.link.error = "Lien avec Frigate interrompu, voir docker logs bobine."
                     log(f"lien avec Frigate : {exc!r}")
+        if notify.TARGET:
+            try:
+                tell(watch)
+            except Exception as exc:           # une notification n'arrête rien
+                log(f"notification impossible ({type(exc).__name__})")
 
 
 # --- connexion -----------------------------------------------------------------------------------
@@ -1157,6 +1177,7 @@ def selftest() -> None:
     frigate.selftest()
     link.selftest()
     doubles.selftest()
+    notify.selftest()
     assert spread(list(range(10)), 4) == [0, 3, 6, 9] and spread([1], 4) == [1]
     with tempfile.TemporaryDirectory() as tmp:
         CONFIG_DIR = Path(tmp)
@@ -1238,5 +1259,7 @@ def main() -> None:
     _wake.set()
     if os.environ.get("IMMICH_PUBLIC_URL") and not immich.PUBLIC_URL:
         log("IMMICH_PUBLIC_URL ignorée : elle doit commencer par http:// ou https://")
+    if any(notify.GIVEN) and not notify.TARGET:
+        log("Notifications coupées : vérifie NTFY_URL (http:// ou https://), NTFY_TOPIC et NTFY_TOKEN")
     log(f"Bobine {VERSION}, page sur le port {PORT}, Immich : {immich.URL}")
     ThreadingHTTPServer(("", PORT), Handler).serve_forever()

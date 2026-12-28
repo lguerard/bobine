@@ -70,6 +70,13 @@ Ouvre `http://<serveur>:8103` et connecte-toi avec ton compte Immich.
 | `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE_NAME` | | les mêmes que dans le `.env` d'Immich |
 | `BOBINE_PORT` | `8103` | port de la page |
 | `IMMICH_PUBLIC_URL` | *(vide : pas de lien)* | adresse d'Immich dans ton navigateur, pour « Ouvrir dans Immich » |
+| `NTFY_URL`, `NTFY_TOPIC` | *(vides : pas de notification)* | serveur et sujet [ntfy](https://ntfy.sh) |
+| `NTFY_TOKEN` | | jeton d'accès, si le sujet est protégé |
+
+Avec ntfy, une notification part quand au moins 5 nouveaux visages de caméra
+attendent un nom (au plus une par jour), et quand Immich ou Frigate reste
+bloqué plus d'un quart d'heure, puis quand c'est rétabli. Elle ne contient ni
+prénom, ni photo, ni détail.
 
 ## Relier Frigate, dans les deux sens
 

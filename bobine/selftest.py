@@ -6,14 +6,14 @@ import re
 import tempfile
 import threading
 import time
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict
 from unittest import mock
 
 import numpy as np
 
-from bobine import app, immich, learn
+from bobine import app, immich, learn, notify
 from bobine.app import Account
 from bobine.fake import FakeFrigate, FakeImmich
 from bobine.link import UserError
@@ -27,6 +27,7 @@ def run() -> None:
     test_account()
     test_excluded()
     test_doubles()
+    test_notify()
 
 
 def test_page() -> None:
@@ -450,6 +451,97 @@ def test_doubles() -> None:
         for f, g in zip(fake.inside(two)[:2], fake.inside(new)):
             fake.faces[f][1] = fake.faces[g][1]
         assert shown() == []
+
+
+def test_notify() -> None:
+    """Ntfy : peu, une fois, sans rien de personnel ; un échec ne gêne rien et ne dit pas le jeton."""
+    got, codes = [], []
+
+    class Ntfy(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            got.append((self.path, self.headers.get("Authorization"), body))
+            self.send_response(codes[-1] if codes else 200)
+            self.send_header("Location", "/ailleurs")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Ntfy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url, logs, day = f"http://127.0.0.1:{server.server_port}", [], 86400
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(app, "CONFIG_DIR", Path(tmp)), \
+            mock.patch.object(notify, "TARGET", (url, "sujet", "secret-jeton")), \
+            mock.patch.dict(app._accounts, clear=True), mock.patch.dict("os.environ", no_proxy="*"):
+        path = Path(tmp) / "notify.json"
+        fresh = lambda: notify.Watch(path, app.write_private, logs.append)
+        watch, fine = fresh(), {"immich": False, "frigate": False}
+        t = 1.8e9
+        watch.look(fine, [t] * 4, t)
+        assert got == [] and not path.exists()
+        watch.look(fine, [t] * 6, t)
+        assert got == [("/", "Bearer secret-jeton", {"topic": "sujet", "title": "Bobine",
+                                                    "message": "6 visages vus par tes caméras attendent un nom."})]
+        watch.look(fine, [t + 9] * 9, t + day - 1)                   # une par jour, même après un redémarrage
+        fresh().look(fine, [t] * 9, t + day)                         # et pas pour les mêmes visages
+        assert len(got) == 1
+        fresh().look(fine, [t + 9] * 5, t + day)
+        assert len(got) == 2 and path.stat().st_mode & 0o77 == 0
+        # Erreur : seulement si elle dure, une fois ; puis « de nouveau », une fois.
+        said, t = (lambda: [m["message"] for *_, m in got[2:]]), t + day
+        bad = {"immich": True, "frigate": None}
+        watch = fresh()
+        for late in (0, 600, 899):
+            watch.look(bad, [], t + late)
+        watch.look(fine, [], t + 900)
+        watch.look(bad, [], t + 1000)
+        assert said() == []
+        watch.look(bad, [], t + 1900)
+        watch.look(bad, [], t + 2900)
+        assert said() == [notify.BLOCKED["immich"]]
+        watch = fresh()
+        watch.look({"immich": None, "frigate": None}, [], t + 3000)     # au démarrage, on ne sait pas encore
+        assert len(said()) == 1
+        watch.look(fine, [], t + 3100)
+        watch.look(fine, [], t + 3200)
+        assert said() == [notify.BLOCKED["immich"], notify.BACK["immich"]]
+        # Envoi refusé ou redirigé : nouvel essai plus tard, rien de secret dans le journal.
+        for code in (403, 302):
+            codes.append(code)
+            watch.look(fine, [t + 2 * day] * 5, t + 3 * day)
+            watch.look(fine, [t + 2 * day] * 5, t + 3 * day + 60)
+            watch.wait = 0
+        assert len(got) == 6 and all(p == "/" for p, *_ in got)
+        with mock.patch.object(notify, "TARGET", ("http://127.0.0.1:1", "sujet", "secret-jeton")):
+            watch.look(fine, [t + 2 * day] * 5, t + 3 * day)
+        assert logs == ["notification non envoyée (refus 403)", "notification non envoyée (refus 302)",
+                        "notification non envoyée (URLError)"]
+        codes.clear()
+        watch.wait = 0
+        watch.look(fine, [t + 2 * day] * 5, t + 3 * day)
+        assert len(got) == 7
+        # Ce que l'application en dit : hors du verrou, et « on ne sait pas » avant la première lecture.
+        account, seen = Account("x"), []
+        app._accounts["x"], account.saved["key"] = account, "k"
+        spy = mock.Mock(look=lambda errors, faces: seen.append((errors["immich"], errors["frigate"], faces)))
+        app.tell(spy)
+        account.checked, account.dirty = 1.0, False
+        app.tell(spy)
+        with mock.patch("bobine.frigate.URL", "http://f"):
+            account.link.data["on"] = True
+            app.tell(spy)
+            account.link.looked, account.link.again = 1.0, False
+            app.tell(spy)
+            account.link.error = "Frigate : refus de Léa."
+            app.tell(spy)
+        account.error = "Immich ne répond pas"
+        app.tell(spy)
+        assert [s[:2] for s in seen] == [(None, None), (False, None), (False, None), (False, False), (False, True),
+                                         (True, None)]
+    server.shutdown()
+    server.server_close()
 
 
 def _refused(run) -> bool:

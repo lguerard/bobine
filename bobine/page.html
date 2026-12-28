@@ -1297,6 +1297,8 @@ dialog::backdrop {
 .double-side > span:last-child { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .double-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; flex: 1 1 100%; }
 
+.notice { margin: 0 0 14px; padding: 11px 15px; border: 1px solid var(--line-strong); border-left: 4px solid var(--acc); border-radius: 12px; background: var(--card); font-size: 14px; line-height: 1.45; }
+
 .confirm-text { margin: 0 0 18px; color: var(--soft); font-size: 14.5px; }
 
 .shortcut-list {
@@ -1478,6 +1480,7 @@ dialog::backdrop {
         <p id="lead" class="lead"></p>
         <select id="who" class="who" aria-label="Montrer une seule personne" hidden></select>
       </div>
+      <p id="paused" class="notice" role="status" hidden></p>
       <div id="question"></div>
 
       <div id="cameras" hidden>
@@ -2318,10 +2321,16 @@ function draw() {
   const next = ((cam ? f : wrong ? s : data).prefetch || []).filter((u) => !ready.has(u));
   if (q && next.length) prefetch(next);
 
+  const paused = !cam && data.auto && (wrong ? s : data).paused;
+  $("paused").hidden = !paused;
+  $("paused").textContent = "Rangement automatique en pause : trop de personnes ont été confondues. Il reprendra après quelques « Oui » nets ; « Apprentissage par personne » montre qui est concerné.";
+
   if (cam) return drawCameras(f);
 
   $("mode").textContent = !data.auto
     ? "Rangement automatique coupé"
+    : paused
+      ? "Mode automatique en pause"
     : need
       ? "Encore " + plural(need, "« Oui »", "« Oui »") + " avant le mode auto"
       : "Mode automatique actif";

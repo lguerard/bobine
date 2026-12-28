@@ -513,6 +513,11 @@ class Link:
             self.adopt()
             self.ask()
 
+    def waiting(self) -> List[float]:
+        """Heure de chaque passage à nommer."""
+        with self.lock:
+            return [float(q.id.split("/")[1].split("-")[0]) for q in self.questions if q.folder == TRAIN]
+
     def place(self) -> None:
         """Caméra des passages à montrer. Un confort : un échec ne dérange rien."""
         with self.lock:
