@@ -145,6 +145,45 @@ def test_account() -> None:
         account = Account(user)
         look()
         assert g_tom in account.unmatched and account.saved["answers"][-1]["done"] == "move"
+        # Ignoré par erreur : rétabli, le « non » avec. Retiré de quelqu'un : il en reste retiré.
+        done = account.answer(g_zoe, "", "unknown")
+        g_auto = box.group(user, "", lea, 3)
+        account.saved["ignored"].append(g_auto)
+        account.note(g_auto, p_lea, "Léa", .3, False, done="ignore")
+        g_out, g_gone = box.group(user, "", tom, 3), "disparu"
+        account.saved["ignored"] += [g_out, g_gone, p_tom]
+        account.note(lost[1], g_out, "", None, True, done="out", faces=[lost[1]],
+                     **{"from": p_tom, "from_name": "Thomas"})
+        state = look()
+        assert [g["group"] for g in state["ignored"]["groups"]] == [g_out, g_auto, g_zoe]
+        assert not {g_out, g_auto, g_zoe} & {*account.unmatched, *(m.group for m in account.matches)}
+        for g in (g_gone, p_tom, p_lea):                     # disparu, nommé, jamais ignoré
+            assert refused(lambda: account.restore(g))
+        lessons = len(account.lessons())
+        account.restore(g_auto)
+        account.restore(g_out)
+        assert len(account.lessons()) == lessons - 1
+        assert account.rejected()[g_out] == {"thomas"} and g_auto not in account.rejected()
+        look()
+        assert g_auto in {m.group for m in account.matches} and g_out in account.unmatched
+        account.undo(done["undo"])
+        assert account.ignored() == []
+        # Vérifiés : comptés au-delà des 40 montrés, sans rien apprendre.
+        for _ in range(45):
+            account.note("g", p_lea, "Léa", .2, True, auto=True, done="merge", faces=["f"])
+        state, before_seen = account.state(), json.dumps([account.saved["answers"], account.saved["sure"]])
+        last = state["autos"][0]["id"]
+        account.dirty = False
+        assert state["unseen"] == 45 and len(state["autos"]) == 40 and all(a["new"] for a in state["autos"])
+        account.note("g", p_lea, "Léa", .2, True, auto=True, done="merge", faces=["f"])     # rangé entre-temps
+        account.set_seen(last)
+        account.set_seen(last - 3)
+        account.set_seen("9")
+        assert account.state()["unseen"] == 1 and account.saved["seen"] == last
+        assert json.dumps([account.saved["answers"][:-1], account.saved["sure"]]) == before_seen and not account.dirty
+        account.set_seen(10 ** 9)
+        assert account.saved["seen"] == account.saved["next"] - 1
+        del account.saved["answers"][-46:]
         # Immich en panne : dit dans la page, réessayé bientôt, rien de perdu.
         box.down = True
         account.work()

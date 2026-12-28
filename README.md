@@ -32,7 +32,8 @@ dans Immich.
 - **Dans le doute, la photo entière.** Agrandis un visage, puis `Espace` : la
   photo complète, le visage encadré et la date.
 - **Tout s'annule** depuis la page : « Erreur » remet les visages où ils
-  étaient et compte comme un « Non ».
+  étaient et compte comme un « Non ». « Tout marquer comme vérifié » vide la
+  liste des rangements automatiques, et un groupe ignoré se rétablit.
 - Elle regarde les nouvelles photos toutes les heures, ou tout de suite avec
   « Analyser maintenant ».
 

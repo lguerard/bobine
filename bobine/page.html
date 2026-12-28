@@ -1132,6 +1132,11 @@ kbd {
   text-align: center;
 }
 
+.row-note { margin: 0; padding: 14px 0; color: var(--soft); font-size: 14px; }
+.fold > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 4px 6px; font-size: 16px; font-weight: 720; letter-spacing: -0.015em; cursor: pointer; }
+.fold > summary::after { content: "›"; margin-left: auto; color: var(--muted); font-size: 22px; transition: transform 0.15s ease; }
+.fold[open] > summary::after { transform: rotate(90deg); }
+
 /* Footer */
 .footer {
   margin-top: 28px;
@@ -1493,7 +1498,8 @@ dialog::backdrop {
 
         <section id="autoBox" class="history-section" hidden>
           <div class="section-head">
-            <h3>Rangés automatiquement <span id="autoCount" class="count-pill"></span></h3>
+            <h3>Rangés automatiquement <span id="autoCount" class="count-pill" title="Pas encore vérifiés"></span></h3>
+            <button type="button" id="seenBtn" class="b sm">Tout marquer comme vérifié</button>
           </div>
           <div class="card card-subtle list-card">
             <div id="autos"></div>
@@ -1509,6 +1515,11 @@ dialog::backdrop {
           </div>
           <div id="recent" class="card card-subtle list-card"></div>
         </section>
+
+        <details id="ignoredBox" class="history-section fold" hidden>
+          <summary>Groupes ignorés <span id="ignoredCount" class="count-pill"></span></summary>
+          <div id="ignored" class="card card-subtle list-card"></div>
+        </details>
       </div>
     </section>
 
@@ -2218,11 +2229,25 @@ function draw() {
 
   const autos = data.autos || [];
   $("autoBox").hidden = !autos.length;
-  $("autoCount").textContent = String(autos.length);
-  const limitAutos = autoExpanded ? autos.length : 6;
-  $("autos").replaceChildren(...autos.slice(0, limitAutos).map((a) => historyRow(a, "Erreur")));
-  $("autoMoreWrap").hidden = autos.length <= 6;
-  $("autoMoreBtn").textContent = autoExpanded ? "Réduire" : "Voir tout (" + autos.length + ")";
+  $("autoCount").textContent = String(data.unseen);
+  $("autoCount").hidden = $("seenBtn").hidden = !data.unseen;
+  const news = autos.filter((a) => a.new).slice(0, 6);
+  $("autos").replaceChildren(...(autoExpanded ? autos : news).map((a) => historyRow(a, "Erreur")));
+  if (!autoExpanded && !news.length) $("autos").append(el("p", {className: "row-note", textContent: "Tout est vérifié."}));
+  $("autoMoreWrap").hidden = !autoExpanded && news.length === autos.length;
+  $("autoMoreBtn").textContent = autoExpanded ? "Réduire" : "Voir aussi les vérifiés";
+  if (!autoExpanded && data.unseen > news.length) $("autoMoreBtn").textContent = "Voir plus";
+
+  const {count, groups} = data.ignored;        // le dépliant lui-même n'est jamais refait : il reste ouvert
+  $("ignoredBox").hidden = !count;
+  $("ignoredCount").textContent = String(count);
+  $("ignored").replaceChildren(...groups.map((g) => {
+    const btn = el("button", {type: "button", className: "b sm", textContent: "Rétablir"});
+    btn.addEventListener("click", () => act("/api/restore", {group: g.group}));
+    return el("div", {className: "row"},
+      el("div", {className: "mini-stack"}, ...g.sample.map((f) => faceButton(f, "Groupe ignoré", "mini-btn"))),
+      el("div", {className: "row-body"}, el("div", {className: "row-title", textContent: plural(g.count, "visage", "visages")})), btn);
+  }));
 
   const recent = data.recent || [];
   $("recentBox").hidden = !recent.length;
@@ -2273,6 +2298,7 @@ $("tabStrays").addEventListener("click", () => { tab = "strays"; draw(); });
 $("tabGroups").addEventListener("click", () => { tab = "groups"; draw(); });
 $("tabCameras").addEventListener("click", () => { tab = "cameras"; draw(); });
 $("auto").addEventListener("change", () => act("/api/auto", {on: $("auto").checked}));
+$("seenBtn").addEventListener("click", () => act("/api/seen", {last: data.autos[0].id}));
 $("autoMoreBtn").addEventListener("click", () => { autoExpanded = !autoExpanded; draw(); });
 
 $("refreshBtn").addEventListener("click", async () => {

@@ -78,6 +78,7 @@ class Account:
         self.lock = threading.RLock()
         self.saved: Dict = {"key": "", "auto": True, "next": 1, "answers": [], "ignored": [], "later": {},
                             "sure": None,      # visage confirmé -> nom, en minuscules
+                            "seen": 0,         # dernier rangement automatique vérifié
                             "names": None,     # personne -> son nom à la dernière lecture
                             "frigate": None}   # voir link.py
         if self.path.exists():
@@ -427,6 +428,31 @@ class Account:
         self.dirty = True
         _wake.set()
 
+    def set_seen(self, last) -> None:
+        """Rangements automatiques vérifiés jusqu'à ``last``, le dernier montré par
+        la page. Regarder n'est pas répondre : rien n'est appris."""
+        with self.lock:
+            if isinstance(last, int):
+                self.saved["seen"] = max(self.saved["seen"], min(last, self.saved["next"] - 1))
+                self.save()
+
+    def ignored(self) -> List[str]:
+        """Groupes ignorés qui existent encore, sans nom, les derniers d'abord."""
+        return [g for g in dict.fromkeys(reversed(self.saved["ignored"]))
+                if self.groups.get(g) and not self.people[g].name and not self.people[g].hidden]
+
+    def restore(self, group: str) -> Dict:
+        with self.lock:
+            if group not in self.ignored():
+                raise UserError("Ce groupe n'existe plus, ou il a un nom maintenant.")
+            self.saved["ignored"] = [g for g in self.saved["ignored"] if g != group]
+            for a in self.saved["answers"]:    # un groupe retiré à quelqu'un (« out ») le reste
+                if a["group"] == group and a["done"] == "ignore":
+                    a["undone"] = True
+            self.save()
+            self.wake()
+            return {"said": "Rétabli : je redemanderai.", "undo": None}
+
     def look_again(self) -> Dict:
         """« Analyser maintenant » : une seule à la fois."""
         with self.lock:
@@ -713,7 +739,8 @@ class Account:
             after = [(m.group, m) for m in learn.coming(asked, lessons, alone=self.saved["auto"] and learn.automatic)] \
                 or [(g, None) for g in unmatched[not asked:][:1]]
             answers = self.saved["answers"]
-            auto = [a for a in answers if a["auto"]]
+            auto, seen, ignored = [a for a in answers if a["auto"]], self.saved["seen"], self.ignored()
+            kept = [a for a in reversed(auto) if not a["undone"] and a["faces"]]
             linked = {a["also"] for a in answers}      # le « non » d'une même réponse s'annule avec elle
             show = lambda a: {"from_name": "", **{k: v for k, v in a.items() if k in (
                 "id", "at", "name", "ok", "done", "sample", "undone", "from_name")}}
@@ -734,7 +761,11 @@ class Account:
                     "stats": {"auto": sum(not a["undone"] for a in group_autos),
                               "wrong": sum(a["undone"] for a in group_autos),
                               "you": sum(a["done"] == "merge" and not a["auto"] and not a["undone"] for a in answers)},
-                    "autos": [show(a) for a in reversed(auto) if not a["undone"] and a["faces"]][:40],
+                    "autos": [{**show(a), "new": a["id"] > seen} for a in kept[:40]],
+                    "unseen": sum(a["id"] > seen for a in kept),
+                    "ignored": {"count": len(ignored), "groups": [
+                        {"group": g, "count": len(self.groups[g]), "sample": [f.id for f in spread(self.groups[g], 4)]}
+                        for g in ignored[:40]]},
                     "recent": [show(a) for a in reversed(answers) if not a["auto"] and not a["undone"]
                                and a["id"] not in linked][:6]}
 
@@ -829,6 +860,8 @@ POST = {
     "/api/answer": lambda a, b: a.answer(str(b.get("group")), str(b.get("person") or ""), str(b.get("kind")),
                                          b.get("name")),
     "/api/undo": lambda a, b: a.undo(int(b.get("id") or 0)),
+    "/api/seen": lambda a, b: a.set_seen(b.get("last")),
+    "/api/restore": lambda a, b: a.restore(str(b.get("group"))),
     "/api/refresh": lambda a, b: a.look_again(),
     "/api/auto": lambda a, b: a.set_auto(b.get("on") is True),
     "/api/frigate/link": linked(lambda a, b: a.nudge(), lambda a, b: a.link.switch(b.get("on") is True)),
